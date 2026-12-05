@@ -85,7 +85,7 @@ them to COLMAP as priors, measure with a calliper.
 | Reported AZ jumps randomly | Magnet not concentric, or stray field nearby. Move the encoder away from the motors and re-check. |
 | EL keeps spinning past `90°` | Encoder zero is off, or magnet flipped. Re-run calibration. |
 | Belts squeal | Too tight. Loosen tensioner. |
-| Stepper skips at speed | Too fast for the current setting. Reduce `rate_deg_per_s` or increase driver current. |
+| Stepper skips at speed | Too fast for the current setting. Lower the speed knobs (Machine config) or `step_hz`, or increase driver current. |
 
 Bigger problems: check the firmware log over WebSocket. It's verbose by
 design.
