@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import math
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
 
 import scan_task
 from drive import AXES, clamp_hz
@@ -97,12 +98,52 @@ async def _cmd_set_move_speed(args: dict[str, Any]) -> dict[str, Any]:
     return patch
 
 
+def normalise_camera_url(raw: Any) -> str:
+    """The phone's base URL as camera_io / camera_stream / phone_sensor read
+    it: ``http(s)://host[:port][/path]``. Empty clears the camera.
+
+    A bare ``192.168.1.51:8080`` (how people copy it off the IP Webcam
+    screen) gets ``http://``; without that prefix `urlparse` reads the host
+    as a scheme or a path, every consumer sees "no camera", and the UI only
+    says offline. A URL that still names no host, or another scheme, is
+    refused here with the reason instead of being stored silently broken.
+    """
+    url = str(raw).strip()
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "http://" + url
+    p = urlparse(url)
+    if p.scheme.lower() not in ("http", "https"):
+        raise CommandError(f"camera_url {raw!r}: use http:// or https://")
+    if not p.hostname:
+        raise CommandError(f"camera_url {raw!r}: no host — expected e.g. http://192.168.1.51:8080")
+    try:
+        p.port  # noqa: B018 — raises on a malformed port
+    except ValueError as exc:
+        raise CommandError(f"camera_url {raw!r}: bad port") from exc
+    return url
+
+
+def normalise_esp_host(raw: Any) -> str:
+    """The firmware's ``host[:port]``: esp_proxy builds ``http://<host>`` and
+    ``ws://<host>/ws/log`` from it, so a pasted ``http://192.168.1.42/`` must
+    lose its scheme and slash rather than become ``http://http://…``."""
+    host = str(raw).strip()
+    if "://" in host:
+        host = urlparse(host).netloc or host.split("://", 1)[1]
+    host = host.rstrip("/")
+    if any(c.isspace() for c in host) or "/" in host:
+        raise CommandError(f"esp_ip {raw!r}: expected a host or IP, e.g. 192.168.1.42")
+    return host
+
+
 async def _cmd_set_camera_url(args: dict[str, Any]) -> dict[str, Any]:
     """Update the live still-image URL (IP Webcam etc.) at runtime."""
     url = args.get("url")
     if url is None:
         raise CommandError("set_camera_url: missing 'url'")
-    url = str(url).strip()
+    url = normalise_camera_url(url)
     model.update(camera_url=url)
     return {"camera_url": url}
 
@@ -452,9 +493,9 @@ async def _cmd_set_endpoints(args: dict[str, Any]) -> dict[str, Any]:
 
     patch: dict[str, Any] = {}
     if "esp_ip" in args:
-        patch["esp_ip"] = str(args["esp_ip"]).strip()
+        patch["esp_ip"] = normalise_esp_host(args["esp_ip"])
     if "camera_url" in args:
-        patch["camera_url"] = str(args["camera_url"]).strip()
+        patch["camera_url"] = normalise_camera_url(args["camera_url"])
     if "esp_autodiscover" in args:
         patch["esp_autodiscover"] = bool(args["esp_autodiscover"])
     if not patch:
