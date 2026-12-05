@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +36,15 @@ class Settings(BaseSettings):
     # Re-enable via ORBITER_AZ_HARMONIC_ENABLED=true after the AS5600 magnet is
     # reseated and a fresh calibration is validated.
     az_harmonic_enabled: bool = False
+
+    @field_validator("esp_ip", mode="before")
+    @classmethod
+    def _blank_esp_ip_is_mdns(cls, v: object) -> object:
+        # `.env.example` says "leave blank to use mDNS"; a blank line still
+        # sets the variable to "", which made the proxy dial "http://".
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return "orbiter.local"
+        return v.strip() if isinstance(v, str) else v
 
     model_config = SettingsConfigDict(
         env_prefix="ORBITER_",

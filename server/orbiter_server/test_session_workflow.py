@@ -242,3 +242,11 @@ def test_the_env_camera_url_seeds_an_empty_model(env, monkeypatch) -> None:
     model.update(camera_url="")
     monkeypatch.setattr(settings, "camera_url", "ftp://nope")
     assert commands.seed_camera_url_from_settings() is None and model.camera_url == ""
+
+
+def test_a_blank_esp_ip_in_the_env_means_mdns(monkeypatch) -> None:
+    from config import Settings
+    monkeypatch.setenv("ORBITER_ESP_IP", "")
+    assert Settings(_env_file=None).esp_ip == "orbiter.local"
+    monkeypatch.setenv("ORBITER_ESP_IP", " 192.168.1.42 ")
+    assert Settings(_env_file=None).esp_ip == "192.168.1.42"
