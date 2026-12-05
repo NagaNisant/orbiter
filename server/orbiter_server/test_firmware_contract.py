@@ -88,6 +88,11 @@ class Recorder:
 
 @pytest.fixture
 def rec(tmp_path, monkeypatch):
+    from config import settings
+    # Model updates persist; keep them out of the checkout's data/ folder.
+    monkeypatch.setattr(settings, "storage_dir", tmp_path)
+    saved = {k: getattr(model, k) for k in ("move_hz_max_az", "move_hz_max_el",
+                                             "encoder_zero")}
     fake = Recorder()
     mk = lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake),  # noqa: E731
                                    base_url="http://esp.test")
@@ -97,7 +102,8 @@ def rec(tmp_path, monkeypatch):
     monkeypatch.setattr(esp, "base_url", "http://esp.test")
     monkeypatch.setattr(esp, "_state_seen", False)
     yield fake
-    model.update(motor_cal=None, axes=axes_info(), spinning_az=False, spinning_el=False)
+    model.update(motor_cal=None, axes=axes_info(), spinning_az=False, spinning_el=False,
+                 **saved)
 
 
 def _exercise() -> None:
