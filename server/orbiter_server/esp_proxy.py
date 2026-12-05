@@ -798,6 +798,17 @@ class EspProxy:
             })
         return result
 
+    async def set_el_sign(self, sign: int) -> dict[str, Any]:
+        """Which way user elevation runs against the raw EL reading
+        (`POST /calibrate/el_sign {"sign": 1|-1}`, persisted in the firmware's
+        NVS; the encoder zero is kept). Refreshes `encoder_zero`, which
+        carries `el_sign` from /state, so the UI shows the new value at once."""
+        result = await self._post("/calibrate/el_sign", {"sign": int(sign)})
+        if "el_sign" in result:
+            self.model.update(encoder_zero={**(self.model.encoder_zero or {}),
+                                            "el_sign": int(result["el_sign"])})
+        return result
+
     async def motors(self, enabled: bool) -> dict[str, Any]:
         return await self._post("/motors", {"enabled": enabled})
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import math
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
 
 import scan_task
 from drive import AXES, clamp_hz
@@ -97,12 +98,73 @@ async def _cmd_set_move_speed(args: dict[str, Any]) -> dict[str, Any]:
     return patch
 
 
+def normalise_camera_url(raw: Any) -> str:
+    """The phone's base URL as camera_io / camera_stream / phone_sensor read
+    it: ``http(s)://host[:port][/path]``. Empty clears the camera.
+
+    A bare ``192.168.1.51:8080`` (how people copy it off the IP Webcam
+    screen) gets ``http://``; without that prefix `urlparse` reads the host
+    as a scheme or a path, every consumer sees "no camera", and the UI only
+    says offline. A URL that still names no host, or another scheme, is
+    refused here with the reason instead of being stored silently broken.
+    """
+    url = str(raw).strip()
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "http://" + url
+    p = urlparse(url)
+    if p.scheme.lower() not in ("http", "https"):
+        raise CommandError(f"camera_url {raw!r}: use http:// or https://")
+    if not p.hostname:
+        raise CommandError(f"camera_url {raw!r}: no host — expected e.g. http://192.168.1.51:8080")
+    try:
+        p.port  # noqa: B018 — raises on a malformed port
+    except ValueError as exc:
+        raise CommandError(f"camera_url {raw!r}: bad port") from exc
+    return url
+
+
+def normalise_esp_host(raw: Any) -> str:
+    """The firmware's ``host[:port]``: esp_proxy builds ``http://<host>`` and
+    ``ws://<host>/ws/log`` from it, so a pasted ``http://192.168.1.42/`` must
+    lose its scheme and slash rather than become ``http://http://…``."""
+    host = str(raw).strip()
+    if "://" in host:
+        host = urlparse(host).netloc or host.split("://", 1)[1]
+    host = host.rstrip("/")
+    if any(c.isspace() for c in host) or "/" in host:
+        raise CommandError(f"esp_ip {raw!r}: expected a host or IP, e.g. 192.168.1.42")
+    return host
+
+
+def seed_camera_url_from_settings() -> str | None:
+    """Startup: take `ORBITER_CAMERA_URL` as the camera when none is stored.
+
+    The model's `camera_url` is the live, UI-editable value persisted in
+    orbiter_state.json; the env var is only its default. Nothing applied that
+    default, so a URL set in docker/.env or the environment never reached the
+    camera. A URL the operator stored (UI) wins. Returns what was applied."""
+    from config import settings
+
+    if model.camera_url or not settings.camera_url.strip():
+        return None
+    try:
+        url = normalise_camera_url(settings.camera_url)
+    except CommandError as exc:
+        log.error("ORBITER_CAMERA_URL ignored: %s", exc)
+        return None
+    model.update(camera_url=url)
+    log.info("camera URL from ORBITER_CAMERA_URL: %s", url)
+    return url
+
+
 async def _cmd_set_camera_url(args: dict[str, Any]) -> dict[str, Any]:
     """Update the live still-image URL (IP Webcam etc.) at runtime."""
     url = args.get("url")
     if url is None:
         raise CommandError("set_camera_url: missing 'url'")
-    url = str(url).strip()
+    url = normalise_camera_url(url)
     model.update(camera_url=url)
     return {"camera_url": url}
 
@@ -452,9 +514,9 @@ async def _cmd_set_endpoints(args: dict[str, Any]) -> dict[str, Any]:
 
     patch: dict[str, Any] = {}
     if "esp_ip" in args:
-        patch["esp_ip"] = str(args["esp_ip"]).strip()
+        patch["esp_ip"] = normalise_esp_host(args["esp_ip"])
     if "camera_url" in args:
-        patch["camera_url"] = str(args["camera_url"]).strip()
+        patch["camera_url"] = normalise_camera_url(args["camera_url"])
     if "esp_autodiscover" in args:
         patch["esp_autodiscover"] = bool(args["esp_autodiscover"])
     if not patch:
@@ -592,6 +654,24 @@ async def _cmd_calibrate_encoder(args: dict[str, Any]) -> dict[str, Any]:
         az_raw_deg=args.get("az_raw_deg"),
         el_raw_deg=args.get("el_raw_deg"),
     )
+
+
+async def _cmd_set_el_sign(args: dict[str, Any]) -> dict[str, Any]:
+    """Set the firmware's EL sign (`{sign: 1|-1}`): after swapping or
+    re-mounting the EL sensor, raising the arm must make `el` increase
+    (README §10.3). Nothing moves; the value is stored in the firmware."""
+    try:
+        sign = int(args.get("sign"))
+    except (TypeError, ValueError) as exc:
+        raise CommandError("set_el_sign: sign must be 1 or -1") from exc
+    if sign not in (1, -1) or float(args.get("sign")) != sign:
+        raise CommandError("set_el_sign: sign must be 1 or -1")
+    busy = model.busy_reason()
+    if busy:
+        raise CommandError(f"set_el_sign: {busy}")
+    if model.spinning_az or model.spinning_el:
+        raise CommandError("set_el_sign: stop the spin first")
+    return await esp.set_el_sign(sign)
 
 
 async def _cmd_spin(args: dict[str, Any]) -> dict[str, Any]:
@@ -879,6 +959,7 @@ _COMMANDS: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] = {
     "motor_calibrate_cancel": _cmd_motor_calibrate_cancel,
     "motor_compensation": _cmd_motor_compensation,
     "calibrate_encoder": _cmd_calibrate_encoder,
+    "set_el_sign": _cmd_set_el_sign,
     "reboot_firmware": _cmd_reboot_firmware,
     # scan-loop / capture
     "take_shot": _cmd_take_shot,

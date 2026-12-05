@@ -316,6 +316,7 @@ def build_sfm_priors(scan_id: str) -> dict:
     manifest = storage.read_manifest(scan_id)
 
     images: list[dict] = []
+    offline = 0
     for cap in manifest.captures:
         try:
             storage.capture_path(cap.capture_id, "full")
@@ -331,17 +332,25 @@ def build_sfm_priors(scan_id: str) -> dict:
 
         file_name = f"photos/{photo_basename(cap.index, cap.az_deg, cap.el_deg)}"
 
-        images.append({
+        entry = {
             "file": file_name,
             "qw": qw, "qx": qx, "qy": qy, "qz": qz,
             "tx": tx, "ty": ty, "tz": tz,
-        })
+        }
+        if cap.rig_online is False:
+            # Not an encoder pose (the rig was offline at the shot): flagged so
+            # a consumer can drop it as a prior and let SfM solve it instead.
+            entry["pose_from_encoders"] = False
+            offline += 1
+        images.append(entry)
 
     payload = {
         "schema": _SCHEMA,
         "camera_intrinsics": build_camera_intrinsics(manifest),
         "images": images,
     }
+    if offline:
+        payload["offline_poses"] = offline
     turntable = build_turntable_info()
     if turntable is not None:
         payload["turntable"] = turntable

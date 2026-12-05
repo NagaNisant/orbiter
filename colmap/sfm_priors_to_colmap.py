@@ -293,6 +293,16 @@ def convert(priors_path: Path, out_dir: Path, database_path: Path | None = None)
     images = priors.get("images")
     if not isinstance(images, list) or not images:
         _die("'images' missing or empty")
+    # A shot taken while the rig was offline carries a pose that is not an
+    # encoder reading (`pose_from_encoders: false`, see server sfm_export).
+    # Using it as a prior would pin the image to a made-up place; leave it out.
+    not_encoder = [img for img in images if img.get("pose_from_encoders") is False]
+    if not_encoder:
+        print(f"[sfm_priors_to_colmap] skipping {len(not_encoder)} image(s) whose pose "
+              "is not from the encoders (rig offline at the shot)", file=sys.stderr)
+        images = [img for img in images if img.get("pose_from_encoders") is not False]
+        if not images:
+            _die("every image was shot with the rig offline — no encoder poses to use as priors")
 
     camera_id = 1
     name_to_image_id: dict[str, int] | None = None

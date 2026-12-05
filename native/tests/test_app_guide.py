@@ -33,7 +33,7 @@ def test_the_guide_is_wired_through_the_main_window(tmp_path) -> None:
         win._guide_tick()
         title, action = win.banner.title.text(), win.banner.action.text()
         assert action and ("STEP" in title or "CALIBRATION" in title)
-        assert "BOARD SPEC" in action                          # no server: no board
+        assert "SERVER UNREACHABLE" in action     # no server: say so, rather than "no board"
         assert win.calib.flow.solo is None
         # With a board the first stage is the left lens, and the window is
         # what carries that into the flow — the one line joining the two.

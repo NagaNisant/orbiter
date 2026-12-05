@@ -129,12 +129,17 @@ def test_first_verify_adopts_the_camera_or_the_default_and_restores_what_a_reope
     assert "camserver" in k.eyes["left"].note
 
 
-def test_auto_steers_by_fresh_stripe_peaks_and_persists(tmp_path) -> None:
+def test_auto_steers_by_fresh_stripe_peaks_and_persists(tmp_path, monkeypatch) -> None:
     ctl = _Controls()
     k = _keeper(tmp_path, ctl)
     k.set_laser(True)
     k.tick(now=1000.0)                                                 # targets known
     import orbiter_native.exposure as ex
+    # `observe` stamps peaks with time.monotonic(), while this test ticks on a
+    # synthetic clock at 1000 s. Pin the stamp to that clock: on a machine up
+    # for less than ~17 minutes the real monotonic reading lies far before
+    # 1000 s, every peak looks stale, and the test failed for that reason only.
+    monkeypatch.setattr(ex.time, "monotonic", lambda: 1000.0)
     ex_time = ex.time.monotonic()
     for _ in range(4):                                                 # a clipped left stripe
         k.observe("left", 255.0, 0.4)

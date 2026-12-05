@@ -151,6 +151,8 @@ The hardware is whatever was within arm's reach during prototyping: A4988 driver
 
 ## 2. Quick start
 
+> Working on the software without the hardware? [docs/SOFTWARE_GUIDE.md](docs/SOFTWARE_GUIDE.md) covers installing, starting and testing every part with no rig, a stand-in phone, and what to do when the hardware arrives.
+
 The minimum-viable path from "I have the parts" to "I have a session of photos":
 
 1. **Print the STLs** in `cad/v3/stl/printed/` ([§8](#8-printable-parts--print-profile)). The software still models the v2 arm; the frame and the drives are the same in v2 and v3.
@@ -490,10 +492,14 @@ Values are persisted to NVS and survive reboot.
 |--------|-----------------|---------------------------------------------------------------|
 | GET    | `/health`       | Liveness; device identity (chip, MAC, heap, uptime).          |
 | GET    | `/state`        | Live angles, motor enable, motion state, calibration.         |
-| POST   | `/move`         | Blocking drive to `azimuth_deg` / `elevation_deg` with `timeout_ms`. |
-| POST   | `/spin`         | Continuous rotation: `axis` ∈ `az`/`el`, `rate_deg_per_s` (0 = stop). |
+| POST   | `/move`         | Queue a drive to `azimuth_deg` / `elevation_deg` (`timeout_ms`, optional `az_hz_max`/`el_hz_max`); answers `202` + `task_id` at once. |
+| POST   | `/spin`         | Continuous open-loop rotation: `axis` ∈ `az`/`el`, `dir` ∈ `cw`/`ccw`, `step_hz` (driver step rate). |
 | POST   | `/spin/stop`    | Stop continuous rotation on both axes.                        |
 | POST   | `/calibrate`    | Encoder zero offsets — `mode` ∈ `current` / `explicit` / `reset`. |
+| POST   | `/calibrate/el_sign` | `{"sign": 1\|-1}`: which way EL runs against the raw sensor (NVS). |
+| POST   | `/motor/calibrate` | Motor self-calibration of one axis (`202` + `task_id`); EL needs `arm_removed: true`. |
+| GET    | `/motor/calibration` | The run in flight and both axes' results. |
+| POST   | `/motor/compensation` | Apply the deviation profile on an axis or not. |
 | POST   | `/zero`         | Back-compat alias for `/calibrate {"mode":"current"}`.        |
 | POST   | `/motors`       | Enable / disable steppers.                                    |
 | POST   | `/reboot`       | Restart firmware (200 first, reboot ~500 ms later).           |
@@ -508,9 +514,10 @@ Values are persisted to NVS and survive reboot.
 // POST /move — omit an axis to leave it unchanged; AZ wraps, EL must be in [−25, +90]
 { "azimuth_deg": 90.0, "elevation_deg": 45.0, "timeout_ms": 10000 }
 
-// POST /spin
-{ "axis": "az", "rate_deg_per_s": 30.0 }     // start
-{ "axis": "az", "rate_deg_per_s": 0   }      // stop
+// POST /spin — a driver step rate; at the v2 gearing 1 °/s ≈ 62 Hz on AZ, 89 Hz on EL
+{ "axis": "az", "dir": "cw", "step_hz": 2100 }   // start or retune
+// POST /spin/stop
+{ "axis": "az" }                                 // or "both"
 
 // POST /calibrate
 { "axis": "el",   "mode": "current" }
@@ -518,7 +525,7 @@ Values are persisted to NVS and survive reboot.
 { "axis": "both", "mode": "reset" }
 ```
 
-**Move responses:** `200` reached, `408` timeout (motors keep going), `409` another move in progress, `400` EL out of range.
+**Move responses:** `202` accepted with a `task_id` (the outcome arrives as a `task` frame on `/ws/log` and in `GET /state` → `runner`: `done`, `timeout` or `error`), `409` another task in progress, `400` EL out of range. Full contract: [docs/API.md](docs/API.md).
 
 **Arrival tolerance:** ± 1.0° on both axes (AS5600 step ≈ 0.088° on both axes, debounced over two readings).
 
@@ -857,7 +864,10 @@ docker compose --profile colmap run --rm colmap \
 | Reported AZ or EL jumps randomly                         | Magnet not concentric, stray field nearby, or the sensor's `DIR` pin floating. | Move encoder away from motors; check AS5600 `MD/ML/MH` register; strap `DIR` to GND. |
 | EL keeps spinning past `90°`                             | Encoder zero off, magnet flipped, or EL sign reversed after a sensor swap. | Re-run calibration and check the EL sign ([§10.3](#103-first-run-encoder-calibration)). |
 | Belts squeal                                             | Too tight.                                                | Loosen tensioner.                                                                |
-| Stepper skips at speed                                   | Too fast for current setting.                             | Reduce `rate_deg_per_s` or increase driver current.                              |
+| Stepper skips at speed                                   | Too fast for current setting.                             | Lower the speed knobs (Machine config) / `step_hz`, or increase driver current.  |
+| Native workbench: `ORBITER SERVER UNREACHABLE`           | No Orbiter server at `--server`.                          | Start the server first, or pass the right `--server` URL ([docs/SOFTWARE_GUIDE.md](docs/SOFTWARE_GUIDE.md#4-use-the-native-cv-workbench)). |
+| Native workbench: both camera panels offline             | No camserver, or no eyes set; the default camserver host is not on your LAN. | Run camserver; Stereo tab → host, LEFT/RIGHT camera, Apply.                      |
+| Camera stays offline after setting the URL               | Phone not on the same network, IP Webcam not started, or the URL refused. | Open `http://<phone-ip>:8080` in a browser; read the log panel for a refused URL. |
 | `sfm_priors.json missing` (COLMAP)                       | Priors weren't exported.                                  | UI → Library → session → Export → SfM priors.                                    |
 | `feature_extractor` aborts with `cudaError`              | `--gpu` set but no usable GPU.                            | Re-run without `--gpu`, or fix host GPU passthrough.                             |
 | `point_triangulator` registers 0 images                  | Filenames in priors don't match disk.                     | Check `file` fields vs the layout under the session dir.                         |
@@ -905,6 +915,7 @@ Orbiter/
 ├── README.md               ← you are here
 ├── LICENSE                 ← Apache-2.0 (default for source code)
 ├── docs/                   ← per-subsystem deep dives + license
+│   ├── SOFTWARE_GUIDE.md   ← run and test without hardware; the hardware-arrival checklist
 │   └── LICENSE             ← CC-BY-4.0 (docs)
 ├── cad/                    ← CAD: the v1 rig (assembly + per-part STLs + screenshots)
 │   ├── v3/                 ← the current mechanics, alpha (STL, STEP, FreeCAD with joints, GLB, renders)
@@ -915,6 +926,7 @@ Orbiter/
 ├── ui/                     ← Vite + React + react-three-fiber — viewer, library, stereo rig
 ├── native/                 ← PySide6 CV workbench — calibration, laser scanning, orbiter-recon
 ├── docker/                 ← docker-compose stack
+├── tools/                  ← demo_motion.py (rig patterns), fake_ipwebcam.py (a phone stand-in)
 └── colmap/                 ← COLMAP container + integration notes
 ```
 

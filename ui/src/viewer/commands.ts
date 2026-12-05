@@ -50,6 +50,8 @@ export interface Commands {
    *  firmware's default zero. Not the geometry calibration (Machine config →
    *  "Calibrate from board"). */
   zeroEncoder(axis: Axis, mode?: 'current' | 'reset'): void;
+  /** Which way user EL runs against the raw sensor (firmware NVS). */
+  setElSign(sign: 1 | -1): void;
   rebootFirmware(): void;
   /** Rig geometry overrides and kinematic offsets (`set_machine_config`). */
   setMachineConfig(fields: Record<string, number>): void;
@@ -128,6 +130,7 @@ export function makeCommands(client: WsClient): Commands {
       client.sendCommand('motor_compensation', { axis, enabled }),
     zeroEncoder: (axis, mode = 'current') =>
       client.sendCommand('calibrate_encoder', { axis, mode }),
+    setElSign: (sign) => client.sendCommand('set_el_sign', { sign }),
     rebootFirmware: () => client.sendCommand('reboot_firmware'),
     setMachineConfig: (fields) => client.sendCommand('set_machine_config', fields),
     setBoardParams: (params) => client.sendCommand('set_board_params', params),
