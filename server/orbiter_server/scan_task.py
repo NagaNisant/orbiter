@@ -158,6 +158,13 @@ async def _take(
     JPEG stays on the phone for `_store`."""
     geom = _geom_params()
     az_act, el_act = model.az, model.el
+    rig_online = bool(model.esp_online)
+    if not rig_online:
+        # Kept, but marked: without the firmware these angles are not
+        # encoder readings, and an unmarked pose would pass for one.
+        log.warning("shot %s #%d taken with the rig offline — az/el %.2f/%.2f are not "
+                    "encoder readings; the capture is marked rig_online=false",
+                    scan_id, index, az_act, el_act)
     pose = camera_pose_at(az_act, el_act, geom)
     # Which camera answers is asked once: the shot and the orientation its
     # pixels are stored in (a node's follows its sensor, IP Webcam's the
@@ -208,6 +215,7 @@ async def _take(
         planned_el_deg=planned_el,
         camera_preset=preset.name,
         action=action,
+        rig_online=rig_online,
     )
     return _Taken(meta=meta, raw=raw, shot_id=shot_id)
 

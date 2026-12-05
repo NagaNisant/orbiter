@@ -99,6 +99,12 @@ class CaptureMeta(BaseModel):
     # fingerprint, and whether the camera reported exactly that profile
     # (`camera_io.shot_summary`). None for IP Webcam and legacy captures.
     camera_shot: dict[str, Any] | None = None
+    # Whether the ESP32 was answering when the shot was taken. False means
+    # `az_deg`/`el_deg` (and the pose built from them) are NOT encoder
+    # readings — the model's last or default angles — so the pose must not
+    # be trusted as an SfM prior. None for captures written before this
+    # field existed (unknown).
+    rig_online: bool | None = None
 
 
 class Capture(CaptureMeta):

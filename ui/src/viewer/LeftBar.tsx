@@ -51,6 +51,12 @@ export function LeftBar({ commands }: { commands: Commands }) {
   );
 
   const captureCount = Array.isArray(model.captures) ? model.captures.length : 0;
+  // Shots taken while the firmware is offline are kept but marked
+  // `rig_online: false` by the server — their az/el are not encoder readings.
+  const espOnline = model.esp_online === true;
+  const offlineCount = Array.isArray(model.captures)
+    ? (model.captures as Array<Record<string, unknown>>).filter((c) => c?.rig_online === false).length
+    : 0;
 
   const scanId =
     typeof model.current_scan_id === 'string' ? model.current_scan_id : null;
@@ -160,10 +166,22 @@ export function LeftBar({ commands }: { commands: Commands }) {
             <span className="font-mono text-[12px] text-inkmute">
               captures: {captureCount}
             </span>
-            <Button variant="secondary" onClick={() => commands.takeShot()}>
+            <Button
+              variant="secondary"
+              onClick={() => commands.takeShot()}
+              title={espOnline ? undefined
+                : 'Rig offline: the shot is saved, but its pose is not an encoder reading'}
+            >
               Take shot
             </Button>
           </div>
+          {(!espOnline || offlineCount > 0) && (
+            <div className="text-[11px] text-amber-300">
+              {!espOnline && 'rig offline — shots are marked "pose not from encoders"'}
+              {!espOnline && offlineCount > 0 && ' · '}
+              {offlineCount > 0 && `${offlineCount} capture${offlineCount === 1 ? '' : 's'} without encoder pose`}
+            </div>
+          )}
 
           {/* run actions */}
           <div className="flex gap-2">
