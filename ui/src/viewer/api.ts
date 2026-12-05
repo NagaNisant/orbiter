@@ -60,7 +60,13 @@ async function sendJson<T>(
 
 export async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(API_BASE + path);
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  if (!r.ok) {
+    // The server's `detail` says why (e.g. a 502 "firmware not reachable"),
+    // which the bare status does not.
+    let detail = '';
+    try { detail = ` — ${(await r.json()).detail ?? ''}`; } catch { /* ignore */ }
+    throw new Error(`${path}: HTTP ${r.status}${detail}`);
+  }
   return (await r.json()) as T;
 }
 
