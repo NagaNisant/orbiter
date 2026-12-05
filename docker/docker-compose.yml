@@ -26,8 +26,11 @@ services:
     environment:
       ORBITER_STORAGE_DIR: /data
       ORBITER_RIG_GLB: /opt/orbiter/cad/Orbiter.glb
-      ESP32_IP: ${ESP32_IP:-}
-      CAMERA_URL: ${CAMERA_URL:-}
+      # The server's settings carry the ORBITER_ prefix (config.py); the
+      # short names stay the .env interface. An empty ESP32_IP keeps the
+      # server default, mDNS orbiter.local.
+      ORBITER_ESP_IP: ${ESP32_IP:-orbiter.local}
+      ORBITER_CAMERA_URL: ${CAMERA_URL:-}
     restart: unless-stopped
 
   ui:

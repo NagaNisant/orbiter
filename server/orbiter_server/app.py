@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import camera_adapter
 import camera_io
+import commands
 import discovery
 import scan_task
 from camera_stream import stream as camera_stream
@@ -56,6 +57,7 @@ async def lifespan(_app: FastAPI):
         model.update(rig_id=rig_identity())
     except OSError as exc:  # no GLB: calibrations then read as stale
         log.error("cannot identify the rig GLB: %s", exc)
+    commands.seed_camera_url_from_settings()   # ORBITER_CAMERA_URL, if none stored
     hub.start(model)
     scan_task.publish_scan_list()   # populate model.scans so the Library lists
                                     # already-saved scans on first connect

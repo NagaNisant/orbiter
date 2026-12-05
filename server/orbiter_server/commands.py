@@ -138,6 +138,27 @@ def normalise_esp_host(raw: Any) -> str:
     return host
 
 
+def seed_camera_url_from_settings() -> str | None:
+    """Startup: take `ORBITER_CAMERA_URL` as the camera when none is stored.
+
+    The model's `camera_url` is the live, UI-editable value persisted in
+    orbiter_state.json; the env var is only its default. Nothing applied that
+    default, so a URL set in docker/.env or the environment never reached the
+    camera. A URL the operator stored (UI) wins. Returns what was applied."""
+    from config import settings
+
+    if model.camera_url or not settings.camera_url.strip():
+        return None
+    try:
+        url = normalise_camera_url(settings.camera_url)
+    except CommandError as exc:
+        log.error("ORBITER_CAMERA_URL ignored: %s", exc)
+        return None
+    model.update(camera_url=url)
+    log.info("camera URL from ORBITER_CAMERA_URL: %s", url)
+    return url
+
+
 async def _cmd_set_camera_url(args: dict[str, Any]) -> dict[str, Any]:
     """Update the live still-image URL (IP Webcam etc.) at runtime."""
     url = args.get("url")

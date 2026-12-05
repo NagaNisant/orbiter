@@ -227,3 +227,18 @@ def test_unknown_scan_is_404(env) -> None:
     _, client = env
     assert client.get("/scans/nope").status_code == 404
     assert client.post("/scans/nope/sfm_priors").status_code == 404
+
+
+def test_the_env_camera_url_seeds_an_empty_model(env, monkeypatch) -> None:
+    model.update(camera_url="")
+    monkeypatch.setattr(settings, "camera_url", "192.168.1.51:8080")
+    assert commands.seed_camera_url_from_settings() == "http://192.168.1.51:8080"
+    assert model.camera_url == "http://192.168.1.51:8080"
+    # A URL the operator stored is never overwritten by the env default.
+    monkeypatch.setattr(settings, "camera_url", "http://10.0.0.9:8080")
+    assert commands.seed_camera_url_from_settings() is None
+    assert model.camera_url == "http://192.168.1.51:8080"
+    # A malformed env value is ignored, not stored.
+    model.update(camera_url="")
+    monkeypatch.setattr(settings, "camera_url", "ftp://nope")
+    assert commands.seed_camera_url_from_settings() is None and model.camera_url == ""
