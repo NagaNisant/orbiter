@@ -78,6 +78,8 @@ class Recorder:
             return httpx.Response(200, json=STATE)
         if path in ("/move", "/motor/calibrate"):
             return httpx.Response(202, json={"status": "accepted", "task_id": 1})
+        if path == "/calibrate/el_sign":
+            return httpx.Response(200, json={"status": "ok", "el_sign": body.get("sign")})
         if path == "/calibrate":
             return httpx.Response(200, json={"status": "ok", "az_zero_raw_deg": 0.0,
                                              "el_zero_raw_deg": 0.0})
@@ -107,6 +109,7 @@ def _exercise() -> None:
         await esp.calibrate("el", "current")
         await esp.calibrate("both", "explicit", az_raw_deg=1.0, el_raw_deg=2.0)
         await esp.motors(True)
+        await esp.set_el_sign(-1)
         await esp.spin("az", "cw", 600)
         await esp.spin_stop("az")
         await esp.motor_calibrate("az", arm_removed=False)
@@ -127,6 +130,7 @@ def test_every_request_the_server_makes_is_a_firmware_route(rec) -> None:
     assert not missing, f"server calls routes the firmware does not register: {missing}"
     # And the ones we meant to cover were all reached.
     for route in [("POST", "/move"), ("POST", "/calibrate"), ("POST", "/motors"),
+                  ("POST", "/calibrate/el_sign"),
                   ("POST", "/spin"), ("POST", "/spin/stop"), ("POST", "/motor/calibrate"),
                   ("POST", "/motor/calibrate/cancel"), ("POST", "/motor/compensation"),
                   ("POST", "/reboot"), ("GET", "/state"), ("GET", "/health"),
@@ -156,3 +160,14 @@ def test_the_log_websocket_path_matches() -> None:
     src = (FW / "orbiter_main.c").read_text(encoding="utf-8")
     assert 'log_bus_register_ws(server, "/ws/log")' in src
     assert esp._ws_url.endswith("/ws/log")
+
+
+def test_set_el_sign_command_validates_and_updates_the_model(rec) -> None:
+    import commands
+    for bad in ({}, {"sign": 0}, {"sign": 2}, {"sign": "up"}, {"sign": 0.5}):
+        with pytest.raises(commands.CommandError):
+            asyncio.run(commands.dispatch("set_el_sign", bad))
+    assert not [r for r in rec.requests if r[1] == "/calibrate/el_sign"]
+    asyncio.run(commands.dispatch("set_el_sign", {"sign": -1}))
+    assert rec.requests[-1] == ("POST", "/calibrate/el_sign", {"sign": -1})
+    assert model.encoder_zero["el_sign"] == -1

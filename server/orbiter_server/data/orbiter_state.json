@@ -1,0 +1,75 @@
+{
+  "el_encoder_scale": null,
+  "turntable_axis": null,
+  "arm_radius_mm": 0.0,
+  "camera_cx": 960.0,
+  "camera_fy": 1500.0,
+  "charuco_squares_x": 8,
+  "aruco_dict_id": 5,
+  "calib_board_world": null,
+  "calibrated": false,
+  "camera_tilt_deg": 0.0,
+  "az_kinematic_offset_deg": 0.0,
+  "camera_fx": 1234.0,
+  "camera_url": "",
+  "calib_encoder_zero": null,
+  "camera_distortion": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "encoder_zero_initialized": true,
+  "rocker_correction": null,
+  "charuco_square_length_mm": 36.0,
+  "calib_rig_id": null,
+  "hide_back_facing": false,
+  "camera_pan_deg": 0.0,
+  "calib_motor_cal": null,
+  "scan_preview": false,
+  "base_height_mm": 45.0,
+  "camera_offset_mm": 80.0,
+  "esp_autodiscover": true,
+  "move_hz_max_el": 200,
+  "charuco_squares_y": 8,
+  "show_axes": true,
+  "el_kinematic_offset_deg": 0.0,
+  "esp_ip": "",
+  "calib_extrinsic": null,
+  "mirror_photo_on_frustum": false,
+  "az_encoder_correction": null,
+  "camera_cy": 540.0,
+  "move_hz_max_az": 900,
+  "motion_plan": {
+    "mode": "discrete",
+    "discrete": {
+      "el_start_deg": 0.0,
+      "el_max_deg": 60.0,
+      "el_steps": 4,
+      "az_step_deg": 20.0,
+      "actions": [
+        "photo"
+      ]
+    }
+  },
+  "stereo_rig": {
+    "host": "http://192.168.0.222:8088",
+    "token": "",
+    "left": {
+      "camera_id": "",
+      "quarter_turns_cw": 0,
+      "flip_h": false,
+      "flip_v": false
+    },
+    "right": {
+      "camera_id": "",
+      "quarter_turns_cw": 0,
+      "flip_h": false,
+      "flip_v": false
+    },
+    "baseline_mm": 200.0
+  },
+  "charuco_marker_length_mm": 26.64,
+  "camera_preset": "native"
+}

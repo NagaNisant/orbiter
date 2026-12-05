@@ -49,10 +49,21 @@ zero). Azimuth wraps to `[0°, 360°)`. Elevation is signed.
   "elevation": { "angle_deg":  -3.10 },
   "calibration": {
     "az_zero_raw_deg":   0.000,
-    "el_zero_raw_deg": 138.296
-  }
+    "el_zero_raw_deg": 138.296,
+    "el_sign": 1
+  },
+  "runner":    { "id": 17, "kind": "move", "status": "done", "result": { } },
+  "motor_cal": { "active": false,
+                 "az": { "valid": true, "steps_per_deg": 62.78, "max_speed_dps": 40.0, "dir_sign": -1 },
+                 "el": { "valid": true, "steps_per_deg": 88.89, "max_speed_dps": 6.0,  "dir_sign": 1 } }
 }
 ```
+
+`el_sign` is the stored EL direction ([`POST /calibrate/el_sign`](#post-calibrateel_sign)).
+`runner` is the last task the motion runner took (see [`POST /move`](#post-move)).
+`motor_cal` summarises the motor self-calibration; the full report is
+[`GET /motor/calibration`](#get-motorcalibration). The numbers above are
+examples, not values for your rig.
 
 | `state` | Meaning |
 |---------|---------|
@@ -193,6 +204,102 @@ Update encoder zero offsets. Persisted to NVS, survives reboot.
 
 > `POST /zero` is kept as a backward-compatibility alias for
 > `POST /calibrate {"mode": "current"}`.
+
+---
+
+## `POST /calibrate/el_sign`
+
+Which way user elevation runs against the raw EL reading. Set it so that
+raising the arm makes `elevation.angle_deg` increase. Persisted in NVS; the
+encoder zero is kept, so the horizontal stays 0 whichever sign is set.
+Nothing moves.
+
+**Request**
+```json
+{ "sign": -1 }
+```
+
+**200** `{ "status": "ok", "el_sign": -1 }` ·
+**400** `sign` is not `1` or `-1` · **409** an axis is moving or spinning ·
+**500** the NVS write failed.
+
+The Orbiter server sends it for the `set_el_sign` command (Machine config →
+Step 2 → **Flip EL sign**).
+
+---
+
+## `POST /motors`
+
+Enable or disable both stepper drivers (shared ENABLE line).
+
+**Request** `{ "enabled": true }` · **200** `{ "status": "ok", "enabled": true }` ·
+**400** `enabled` missing.
+
+---
+
+## `POST /zero`
+
+Back-compat alias for `POST /calibrate {"mode":"current"}`; body `{ "axis": "az" | "el" | "both" }`.
+
+---
+
+## `POST /motor/calibrate`
+
+Runs the motor self-calibration on one axis (steps per degree over full turns,
+which DIR raises the angle, the highest step rate the rotor tracks, a 72-bin
+angle-deviation profile). **The axis turns full circles**: elevation is
+refused unless `arm_removed` is `true`, because a full EL turn with the arm on
+drives it into the frame.
+
+**Request** `{ "axis": "az", "arm_removed": false }`
+
+**202** `{ "status": "accepted", "task_id": 9 }` — progress on
+`GET /motor/calibration`, the end as a `task` frame on `/ws/log`.
+**400** bad axis, or `el` without `arm_removed: true` · **409** busy.
+
+## `POST /motor/calibrate/cancel`
+
+Stops a run in flight; the previous result stays. **200**
+`{ "status": "ok", "message": "cancelling" | "nothing running" }`.
+
+## `GET /motor/calibration`
+
+The run in flight (or the last one) and both axes' stored results:
+
+```jsonc
+{
+  "run": { "active": false, "axis": "az", "phase": "done", "progress": 1.0,
+           "speed_dps": 0.0, "message": "..." },
+  "az": { "valid": true, "steps_per_deg": 62.78, "steps_per_deg_coarse": 62.7,
+          "max_step_hz": 2500, "max_speed_dps": 40.0, "dir_sign": -1,
+          "revolutions": 25, "refine_steps": 0, "compensation": true,
+          "has_profile": true, "profile_peak_deg": 0.4, "profile_rms_deg": 0.2,
+          "profile_deg": [ /* 72 values */ ] },
+  "el": { /* same */ }
+}
+```
+
+## `POST /motor/compensation`
+
+Applies or stops applying the deviation profile on one axis:
+`{ "axis": "az", "enabled": true }` → **200**
+`{ "status": "ok", "axis": "az", "enabled": true }`.
+
+---
+
+## `GET /test/encoder`
+
+Per-axis AS5600 diagnostics: whether the sensor answers, the raw 12-bit
+angle, the magnet field status (detected / too weak / too strong, AGC,
+magnitude) and the I²C line levels found at boot. Proxied by the server as
+`GET /firmware/encoder`.
+
+## `POST /test/jog`
+
+Open-loop jog for stepper bring-up, **no encoder and no range check**:
+`{ "axis": "el", "steps": 400, "dir": "cw", "step_hz": 200 }` (`steps`
+1–100000, `step_hz` ≤ 5000, else 200). **202** + `task_id` like `/move`.
+The server does not use it; it is for bench bring-up only.
 
 ---
 

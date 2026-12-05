@@ -312,6 +312,8 @@ export function MachineConfig({ commands }: { commands: Commands }) {
       : null,
   );
   const zeroReady = useViewerStore((s) => s.model.encoder_zero_initialized === true);
+  // The firmware reports its EL sign next to the zeros (GET /state → calibration).
+  const elSign = typeof encZero?.el_sign === 'number' ? (encZero.el_sign as number) : null;
   const espOnline = useViewerStore((s) => s.model.esp_online === true);
   const rawZero = (k: string) =>
     typeof encZero?.[k] === 'number' ? `${(encZero[k] as number).toFixed(2)}°` : '—';
@@ -486,6 +488,12 @@ export function MachineConfig({ commands }: { commands: Commands }) {
               </span>
             </div>
             <div className="flex justify-between">
+              <span className="text-inkmute">EL sign</span>
+              <span className="text-zinc-100">
+                {elSign === null ? '—' : elSign > 0 ? '+1' : '−1'}
+              </span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-inkmute">EL zero</span>
               <span className={zeroReady ? 'text-emerald-300' : 'text-amber-300'}>
                 {zeroReady ? 'set' : 'not set'}
@@ -525,6 +533,31 @@ export function MachineConfig({ commands }: { commands: Commands }) {
               title="Both zeros back to the firmware defaults"
             >
               Reset
+            </Button>
+          </div>
+          <div className="mt-2 text-[12px] text-inkdim">
+            Check the EL sign after fitting or swapping the EL sensor: raise the
+            arm by hand and <b>el (now)</b> must increase. If it falls, flip it.
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              disabled={!espOnline || elSign === null}
+              onClick={() => {
+                const next = elSign === 1 ? -1 : 1;
+                if (
+                  window.confirm(
+                    `Set the EL sign to ${next > 0 ? '+1' : '−1'}? Elevation then reads ` +
+                      'the other way round. The zero is kept; a geometry calibration ' +
+                      'solved with the old sign no longer matches.',
+                  )
+                ) {
+                  commands.setElSign(next);
+                }
+              }}
+              title="POST /calibrate/el_sign on the firmware — nothing moves"
+            >
+              Flip EL sign
             </Button>
           </div>
         </CardContent>

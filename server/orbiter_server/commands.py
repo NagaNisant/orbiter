@@ -635,6 +635,24 @@ async def _cmd_calibrate_encoder(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+async def _cmd_set_el_sign(args: dict[str, Any]) -> dict[str, Any]:
+    """Set the firmware's EL sign (`{sign: 1|-1}`): after swapping or
+    re-mounting the EL sensor, raising the arm must make `el` increase
+    (README §10.3). Nothing moves; the value is stored in the firmware."""
+    try:
+        sign = int(args.get("sign"))
+    except (TypeError, ValueError) as exc:
+        raise CommandError("set_el_sign: sign must be 1 or -1") from exc
+    if sign not in (1, -1) or float(args.get("sign")) != sign:
+        raise CommandError("set_el_sign: sign must be 1 or -1")
+    busy = model.busy_reason()
+    if busy:
+        raise CommandError(f"set_el_sign: {busy}")
+    if model.spinning_az or model.spinning_el:
+        raise CommandError("set_el_sign: stop the spin first")
+    return await esp.set_el_sign(sign)
+
+
 async def _cmd_spin(args: dict[str, Any]) -> dict[str, Any]:
     """Continuous rotation `{axis: az|el, dir: cw|ccw, step_hz}` — open loop,
     at a driver step rate inside the axis' speed band (drive.AXES).
@@ -920,6 +938,7 @@ _COMMANDS: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] = {
     "motor_calibrate_cancel": _cmd_motor_calibrate_cancel,
     "motor_compensation": _cmd_motor_compensation,
     "calibrate_encoder": _cmd_calibrate_encoder,
+    "set_el_sign": _cmd_set_el_sign,
     "reboot_firmware": _cmd_reboot_firmware,
     # scan-loop / capture
     "take_shot": _cmd_take_shot,
