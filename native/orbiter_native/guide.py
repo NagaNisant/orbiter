@@ -139,7 +139,8 @@ class Guide:
                veto_px: float | None = None, kept: int = 0, auto: bool = True,
                offline: set[str] | frozenset[str] = frozenset(),
                saturated: set[str] | frozenset[str] = frozenset(),
-               exposure_auto: bool = False) -> Prompt:
+               exposure_auto: bool = False,
+               server_error: str | None = None) -> Prompt:
         """The prompt for now. `frames` gives each eye's frame size and the
         orientation it is shown in, for the target and its name; `veto_px`
         and `kept` are the scan's last frame, for the check; `auto` is the
@@ -147,8 +148,16 @@ class Guide:
         the check can take anything; `offline` names the eyes whose stream
         is down — no board instruction helps those; `saturated` names the
         eyes whose stripe is clipped at the ceiling, and `exposure_auto`
-        whether the keeper is already lowering their exposure."""
+        whether the keeper is already lowering their exposure.
+        `server_error` is the last `/config` poll's failure, or None once the
+        server answered: without the server there is no board spec either,
+        and saying "set the board in the web UI" would send the operator to
+        a page that cannot load."""
         frames = frames or {}
+        if flow.board is None and server_error:
+            return Prompt(self.stage, "CALIBRATION GUIDE",
+                          "ORBITER SERVER UNREACHABLE — START orbiter-server OR CHECK --server",
+                          server_error, "stop")
         if flow.board is None:
             return Prompt(self.stage, "CALIBRATION GUIDE",
                           "NO BOARD SPEC FROM THE SERVER — SET THE BOARD IN THE WEB UI",

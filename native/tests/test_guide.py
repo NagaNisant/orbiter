@@ -310,6 +310,18 @@ def test_without_a_board_spec_nothing_else_is_asked(board) -> None:
     assert p.tone == "stop" and "BOARD SPEC" in p.action and flow.solo is None
 
 
+def test_an_unreachable_server_is_named_instead_of_the_board(board) -> None:
+    # Launched with no server running, no /config ever arrives, so there is no
+    # board spec either; the guide must point at the server, not the web UI.
+    flow, guide = CalibrationFlow(), Guide()
+    p = guide.update(flow, server_error="http://localhost:8000: ConnectError: refused")
+    assert p.tone == "stop" and "SERVER UNREACHABLE" in p.action
+    assert "BOARD SPEC" not in p.action and "localhost:8000" in p.detail
+    # Once the server answers with a board, the error no longer applies.
+    flow.set_board(SPEC, board)
+    assert "SERVER" not in guide.update(flow, server_error=None).action
+
+
 # ── the lens stage: cues and the target ──────────────────────────────────
 
 def test_the_lens_cues_follow_the_gate(board) -> None:

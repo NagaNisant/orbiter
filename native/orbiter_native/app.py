@@ -259,6 +259,9 @@ class MainWindow(QMainWindow):
         self._wh: dict[str, tuple[int, int] | None] = {"left": None, "right": None}
         #: Each eye's stream error, for the guide: None while frames arrive.
         self._offline: dict[str, str | None] = {"left": None, "right": None}
+        #: The last `/config` poll's failure, None once the server answered —
+        #: the guide must not blame the board when the server is down.
+        self._server_error: str | None = None
         #: Each eye's last own poses, for drawing the cloud through their
         #: median rather than through whatever this frame's corners gave:
         #: the scan places points through a steadied pose (`posesmooth`),
@@ -411,8 +414,10 @@ class MainWindow(QMainWindow):
     def _poll_config(self) -> None:
         cfg, err = self._client.fetch()
         if err or cfg is None:
+            self._server_error = f"{self._client.server}: {err}"
             self.statusBar().showMessage(f"server unreachable — {err}")
             return
+        self._server_error = None
 
         self._config = cfg
         self._extrinsics_raw = cfg.extrinsics_raw
@@ -808,7 +813,8 @@ class MainWindow(QMainWindow):
             auto=self.calib.auto.isChecked(),
             offline={side for side, err in self._offline.items() if err},
             saturated=self.exposure.saturated(),
-            exposure_auto=self._exp_auto.isChecked())
+            exposure_auto=self._exp_auto.isChecked(),
+            server_error=self._server_error)
         # The guide reads the flow; this is where its stage reaches it.
         self.calib.flow.solo = prompt.solo
         self.banner.set_prompt(prompt)
