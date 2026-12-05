@@ -1056,3 +1056,42 @@ def test_a_model_without_tracks_is_refused_for_dense_and_only_warned_for_texture
     log = (session / "recon.log").read_text(encoding="utf-8")
     assert "warning: no seed point is seen by two" in log
     assert (session / "colmap" / "sparse" / "points3D.txt").exists()
+
+
+# ── found running the chain against a real COLMAP 4.3 ────────────────────
+
+
+def test_an_empty_poisson_mesh_stops_the_chain_with_the_reason(tmp_path) -> None:
+    """COLMAP exits 0 with zero faces when the trim removes every triangle;
+    the chain used to go on and mesh_texturer aborted on nothing to paint."""
+    session_dir = _session(tmp_path)
+    empty = ("ply\nformat binary_little_endian 1.0\nelement vertex 0\n"
+             "property float x\nproperty float y\nproperty float z\n"
+             "element face 0\nproperty list int int vertex_indices\nend_header\n")
+    effects = _effects(session_dir)
+    effects["poisson_mesher"] = lambda argv: (
+        session_dir / "mesh" / "meshed-poisson.ply").write_text(empty, encoding="ascii")
+    with pytest.raises(StepFailed, match="mesh is empty.*trim 7"):
+        recon.run(session_dir, "texture-only", backend=FakeBackend(effects=effects))
+
+
+def test_the_texture_workspace_is_rebuilt_from_scratch(tmp_path) -> None:
+    """A workspace left by an earlier run made COLMAP 4.3's undistorter abort
+    ("cannot copy file: File exists") on --from / --restart."""
+    session_dir = _session(tmp_path)
+    _run(session_dir)
+    leftover = session_dir / "colmap" / "texture" / "images" / "stale_9999.jpg"
+    leftover.write_bytes(b"\xff\xd8old\xff\xd9")
+    seen: list[bool] = []
+    effects = _effects(session_dir)
+    real = effects["image_undistorter"]
+
+    def undistort(argv):
+        seen.append((session_dir / "colmap" / "texture").exists())
+        real(argv)
+
+    effects["image_undistorter"] = undistort
+    result = recon.run(session_dir, "texture-only", backend=FakeBackend(effects=effects),
+                       from_step="texture_workspace")
+    assert "texture_workspace" in result.ran
+    assert seen == [False] and not leftover.exists()

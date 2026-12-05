@@ -1600,6 +1600,12 @@ def _texture_workspace(run: Run) -> None:
     `--image_path` is the only mode-dependent argument in the M1 chain, and it
     is why a `--mode` change invalidates this step and everything after it.
     """
+    # The workspace is this step's output alone. Left over from an earlier run
+    # (`--restart`, `--from`), COLMAP 4.3's undistorter aborts on the first
+    # image already there ("cannot copy file: File exists").
+    stale = run.path("colmap", "texture")
+    if stale.exists():
+        shutil.rmtree(stale)
     code = run.colmap([
         "colmap", "image_undistorter",
         "--image_path", run.inside(MODE_IMAGE_PATH[run.mode]),
@@ -2369,6 +2375,34 @@ def _poisson_mesher(run: Run) -> None:
         raise StepFailed(
             f"poisson_mesher: exited {code} — no mesh was written to "
             f"mesh/meshed-poisson.ply; read the lines above in {LOG_NAME}.")
+    faces = _ply_element_count(run.path("mesh", "meshed-poisson.ply"), "face")
+    if faces == 0:
+        # COLMAP exits 0 with an empty mesh when trimming removes every
+        # triangle (a sparse or small cloud: the density never reaches the
+        # trim level). mesh_texturer would then abort on nothing to paint.
+        raise StepFailed(
+            f"poisson_mesher: the mesh is empty — PoissonMeshing.trim "
+            f"{run.params.poisson_trim} removed every triangle of "
+            f"{MODE_POISSON_INPUT[run.mode]}; the cloud is too sparse for that "
+            "trim. Scan more densely, or lower poisson_trim.")
+
+
+def _ply_element_count(path: Path, element: str) -> int | None:
+    """`element <name> N` from a PLY header, or None when the file or the
+    line is absent (an unreadable header is not taken for an empty mesh)."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    for line in head.split(b"end_header", 1)[0].decode("ascii", "replace").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0] == "element" and parts[1] == element:
+            try:
+                return int(parts[2])
+            except ValueError:
+                return None
+    return None
 
 
 # ── (12) mesh_texturer ───────────────────────────────────────────────────
