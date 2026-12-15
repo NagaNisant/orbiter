@@ -29,7 +29,7 @@ static const char *TAG = "as5600";
 #define AS5600_REG_MAGNITUDE  0x1B  /* 2 bytes, mask 0x0FFF                    */
 
 #define AS5600_I2C_ADDR       0x36  /* fixed 7-bit address                     */
-#define AS5600_I2C_HZ         400000
+#define AS5600_I2C_HZ         100000  /* slow edges on long sensor cables with the modules' weak pull-ups */
 #define AS5600_I2C_TIMEOUT_MS 30
 #define AS5600_RETRIES        3
 #define AS5600_RETRY_GAP_US   200

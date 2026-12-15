@@ -320,7 +320,7 @@ GPIO numbers (not silkscreen) for the ESP32-D0WD-V3.
 
 On Orbiter-Simple the load outputs OUT A–D (GPIO 12, 2, 5, 17) and the DSLR remote FOCUS / SHUTTER (GPIO 32, 33) are driven low at boot, before anything else, so a floating input cannot switch a 12 V load or trip the camera. The firmware does not use them otherwise. On the wired bench GPIO 32 / 33 are ENABLE and EL DIR, so this is not done there.
 
-**Encoders — AS5600 on both axes (I²C @ 400 kHz, address 0x36):**
+**Encoders — AS5600 on both axes (I²C @ 100 kHz, address 0x36):**
 
 The AS5600's address is fixed, so each sensor needs its own I²C bus. The pins are the same on both stepper wirings.
 
