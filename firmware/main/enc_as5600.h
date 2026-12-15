@@ -2,6 +2,8 @@
 
 #include "esp_err.h"
 #include "driver/i2c_master.h"
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -28,6 +30,19 @@ typedef struct {
 
 /** Initialise a private I2C master bus on these pins and attach the AS5600. */
 esp_err_t as5600_init(as5600_t *s, int sda_gpio, int scl_gpio);
+
+/** Release the bus and device created by as5600_init. */
+void as5600_deinit(as5600_t *s);
+
+/** True if a device ACKs address 0x36 on the initialised bus. */
+bool as5600_present(as5600_t *s);
+
+/**
+ * Scan 0x08..0x77 on a temporary bus on these pins (they must be free) and
+ * write the 7-bit addresses that ACK into out as "0x36 0x40", or "none".
+ * Returns the number found, or -1 if the bus could not be created.
+ */
+int as5600_scan_bus(int sda_gpio, int scl_gpio, char *out, size_t len);
 
 /** Read the processed ANGLE register (0x0E/0x0F), masked to 12 bits (0..4095). */
 esp_err_t as5600_read_angle_raw12(as5600_t *s, uint16_t *out_raw);

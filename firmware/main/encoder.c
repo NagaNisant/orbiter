@@ -154,6 +154,30 @@ esp_err_t encoder_init(void)
         ESP_LOGE(TAG, "EL AS5600 init failed: %s", esp_err_to_name(ret_el));
     }
 
+    /* The I2C driver logs every timeout and, in ESP-IDF v6.0.3, a false
+     * "GPIO n is not usable" on each bus clear. enc_note() reports a dead
+     * sensor once instead, so keep the driver quiet after its pins are set. */
+    esp_log_level_set("i2c.common", ESP_LOG_ERROR);
+    esp_log_level_set("i2c.master", ESP_LOG_NONE);
+
+    /* A sensor that does not ACK 0x36: say what is on its bus. Scan with
+     * the pins as wired and swapped, so a crossed SDA/SCL or a different
+     * address (the AS5600L answers at 0x40) shows up without a meter. */
+    const int pins[2][2] = { { PIN_AZ_SDA, PIN_AZ_SCL }, { PIN_EL_SDA, PIN_EL_SCL } };
+    for (int a = ENC_AZ; a <= ENC_EL; a++) {
+        if (!s_enc[a].dev || s_enc[a].idle_sda == 0 || s_enc[a].idle_scl == 0) continue;
+        if (as5600_present(&s_enc[a])) continue;
+        as5600_deinit(&s_enc[a]);
+        char as_wired[64], swapped[64];
+        as5600_scan_bus(pins[a][0], pins[a][1], as_wired, sizeof(as_wired));
+        as5600_scan_bus(pins[a][1], pins[a][0], swapped,  sizeof(swapped));
+        LOGX_EMIT_W(TAG, "%s sensor: no reply at 0x36. Bus scan as wired "
+                         "(SDA=%d SCL=%d): %s | swapped (SDA=%d SCL=%d): %s",
+                    axis_name((enc_axis_t)a), pins[a][0], pins[a][1], as_wired,
+                    pins[a][1], pins[a][0], swapped);
+        as5600_init(&s_enc[a], pins[a][0], pins[a][1]);
+    }
+
     /* A bus line held LOW at boot cannot work: start that axis offline. */
     for (int a = ENC_AZ; a <= ENC_EL; a++) {
         if (s_enc[a].idle_sda == 0 || s_enc[a].idle_scl == 0 || !s_enc[a].dev) {
@@ -161,12 +185,6 @@ esp_err_t encoder_init(void)
             s_health[a].next_probe_us = esp_timer_get_time() + ENC_PROBE_PERIOD_US;
         }
     }
-
-    /* The I2C driver logs every timeout and, in ESP-IDF v6.0.3, a false
-     * "GPIO n is not usable" on each bus clear. enc_note() reports a dead
-     * sensor once instead, so keep the driver quiet after its pins are set. */
-    esp_log_level_set("i2c.common", ESP_LOG_ERROR);
-    esp_log_level_set("i2c.master", ESP_LOG_NONE);
 
     ESP_LOGI(TAG, "init — AS5600(AZ) SDA=%d SCL=%d | AS5600(EL) SDA=%d SCL=%d",
              PIN_AZ_SDA, PIN_AZ_SCL, PIN_EL_SDA, PIN_EL_SCL);
