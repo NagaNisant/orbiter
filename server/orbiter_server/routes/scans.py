@@ -27,16 +27,7 @@ def create_scan(req: CreateScanReq) -> Manifest:
 
 @router.get("", response_model=list[ScanSummary])
 def list_scans() -> list[ScanSummary]:
-    return [
-        ScanSummary(
-            scan_id=m.scan_id,
-            created=m.created,
-            captures_count=len(m.captures),
-            archived=m.archived,
-            archived_at=m.archived_at,
-        )
-        for m in storage.list_scans()
-    ]
+    return [ScanSummary.of(m) for m in storage.list_scans()]
 
 
 @router.get("/{scan_id}", response_model=Manifest)

@@ -105,6 +105,10 @@ class CaptureMeta(BaseModel):
     # be trusted as an SfM prior. None for captures written before this
     # field existed (unknown).
     rig_online: bool | None = None
+    # True for a frame RENDERED by the simulated scan (`sim_scan`) from an
+    # uploaded CAD model: no rig moved and no photo was taken. None for real
+    # captures.
+    simulated: bool | None = None
 
 
 class Capture(CaptureMeta):
@@ -172,6 +176,15 @@ class Manifest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     archived: bool = False
     archived_at: str | None = None
+    # Set only on a SIMULATED scan (`sim_scan`): rendered from an uploaded CAD
+    # model, not captured. Holds the source file, the render settings, the
+    # simulated reconstruction's report and `status` (running/done/failed).
+    # None on every real scan — its presence is what marks a scan simulated.
+    simulation: dict[str, Any] | None = None
+
+    @property
+    def is_simulated(self) -> bool:
+        return self.simulation is not None
 
 
 class ScanSummary(BaseModel):
@@ -180,6 +193,26 @@ class ScanSummary(BaseModel):
     captures_count: int
     archived: bool = False
     archived_at: str | None = None
+    # A simulated scan (rendered from CAD, see Manifest.simulation).
+    simulated: bool = False
+    # running / done / failed while `simulated`; None otherwise.
+    simulation_status: str | None = None
+    # The uploaded file's name, for the Library row.
+    simulation_source: str | None = None
+
+    @classmethod
+    def of(cls, m: "Manifest") -> "ScanSummary":
+        sim = m.simulation or {}
+        return cls(
+            scan_id=m.scan_id,
+            created=m.created,
+            captures_count=len(m.captures),
+            archived=m.archived,
+            archived_at=m.archived_at,
+            simulated=m.is_simulated,
+            simulation_status=sim.get("status") if m.is_simulated else None,
+            simulation_source=sim.get("source_name") if m.is_simulated else None,
+        )
 
 
 # ── MotionPlanner ──────────────────────────────────────────────────────────

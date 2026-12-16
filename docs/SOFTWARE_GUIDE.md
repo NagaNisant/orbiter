@@ -104,6 +104,39 @@ With it you can create a session, take shots, save, browse the Library, export
 SfM priors and download the zip, with no hardware at all. The images carry no
 geometry, so they are no use for reconstruction.
 
+### Simulated scan from a CAD model
+
+For demos, and for working on the reconstruction side without motors,
+encoders or a phone: **Library → Simulated scan from CAD**. Pick an STL, OBJ,
+GLB/glTF, PLY or OFF file and press **Run simulated scan**. The server
+(`sim_scan.py`, `POST /scans/simulate`):
+
+1. stands the model on the 120 mm platform, centred on the AZ axis (units:
+   glTF is metres, everything else mm; `auto` fits implausible sizes to
+   100 mm, or set **units** / **fit to** yourself; **up** is Y for
+   GLB/glTF/OBJ and Z for STL/PLY/OFF unless you say otherwise);
+2. walks the current **Motion planner** path and, at each point, takes the
+   camera pose the rig would record (`camera_pose_at` with the rig's current
+   geometry, calibrated or not). With **aim at the model** on (default) the
+   camera stays where the rig puts it but turns to face the model, as an
+   operator would aim the phone; off, it keeps the rig's own optical axis;
+3. renders a 1280×720 frame there (numpy rasteriser, speckled surface so a
+   matcher has features, room light, sensor noise) and stores it through the
+   normal capture path: pool, thumbnails, manifest;
+4. writes `sfm_priors.json` and `photos/` as **Export SfM priors** would, so the
+   session can also go through the real COLMAP chain;
+5. fuses the renderer's depth (with MVS-like noise and grazing samples
+   dropped) into a TSDF and meshes it: `scans/<id>/simulated/SIMULATED_mesh.glb`
+   and `.ply`, shown in the Library with downloads.
+
+A 73-shot plan takes about a minute. **It is labelled simulated everywhere**:
+the manifest's `simulation` block and `simulated` tag, `simulated: true` on
+every capture and in `sfm_priors.json` (`sfm_priors_to_colmap.py` warns),
+EXIF ImageDescription on every JPEG, the `SIMULATED_*` file names and
+`README_SIMULATED.txt`, and a SIMULATED badge and banner in the UI. The poses
+are exact by construction and the mesh is not reconstructed from the photos,
+so it says nothing about the rig's accuracy.
+
 ## 4. Use the Native CV Workbench
 
 ```bash

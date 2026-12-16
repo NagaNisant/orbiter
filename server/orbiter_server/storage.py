@@ -451,6 +451,13 @@ def build_scan_archive(scan_id: str) -> bytes:
                 zf.write(meta, arcname=f"photos/{stem}.meta.json")
             except FileNotFoundError:
                 pass
+        # A simulated scan's own outputs (SIMULATED_mesh.*, the report, the
+        # README that says what it is, the uploaded source model).
+        sim_dir = _scan_dir(scan_id) / "simulated"
+        if manifest.simulation is not None and sim_dir.is_dir():
+            for p in sorted(sim_dir.rglob("*")):
+                if p.is_file():
+                    zf.write(p, arcname=str(p.relative_to(_scan_dir(scan_id))))
     buf.seek(0)
     return buf.getvalue()
 
