@@ -77,7 +77,20 @@ SIM_PRESET = "native"
 #: Upload cap — a model this large would not render in any sensible time anyway.
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 
+#: The guided demo's default pace: about 4.5 minutes from start to 100 %.
+GUIDED_PACE_S = 270.0
+MAX_PACE_S = 900.0
+#: The ChArUco board the model stands on (printed paper on card, mm).
+BOARD_THICKNESS_MM = 0.8
+BOARD_MARGIN_MM = 12.0
+BOARD_PX_PER_MM = 4.0
+#: Views of the model on the board taken before the scan proper.
+BOARD_VIEWS = 12
+#: Share of the progress bar each phase takes in a guided run.
+_W_BOARD, _W_SCAN = 0.20, 0.75
+
 SIM_DIR = "simulated"
+BOARD_DIR = "board"
 MESH_PLY = "SIMULATED_mesh.ply"
 MESH_GLB = "SIMULATED_mesh.glb"
 REPORT = "SIMULATED_report.json"
@@ -95,6 +108,8 @@ photograph was taken:
   use for the scan plan (EXIF ImageDescription says SIMULATED);
 * the poses are exact by construction, so they say nothing about the rig's
   real accuracy;
+* in a guided demo the ChArUco board, and the views of the model on it,
+  are renders too; the measured size comes from the renderer's depth;
 * {mesh_ply} / {mesh_glb} were fused from the renderer's own depth (with
   simulated noise), not reconstructed from the photographs by COLMAP.
 
@@ -113,6 +128,12 @@ class SimOptions:
     fit_mm: float | None = None
     up_axis: str = "auto"
     aim: bool = True
+    #: Stand the model on a rendered ChArUco board and start with board views
+    #: (located by real ChArUco detection, used to measure the model).
+    board: bool = False
+    #: Spread the run over about this many seconds (the guided demo), so each
+    #: frame has a slot long enough to move the rig by hand. None: flat out.
+    pace_s: float | None = None
 
 
 @dataclass
@@ -129,6 +150,21 @@ class SimJob:
     warnings: list[str] = field(default_factory=list)
     started: str = ""
     finished: str | None = None
+    #: 0..100, from the frames actually processed (and the pace, if any).
+    progress: float = 0.0
+    #: "board" | "scan" | "finish" while running.
+    phase: str = "queued"
+    #: The rig position the current frame is for: kind, index, count, az_deg,
+    #: el_deg, ring, rings. The guided UI turns it into "rotate to …" prompts.
+    current: dict[str, Any] | None = None
+    #: URL (under the API) of the newest rendered frame.
+    latest_frame: str | None = None
+    #: Seconds left on the pace (guided runs only).
+    eta_s: float | None = None
+    pace_s: float | None = None
+    #: Board phase results: detections, pose error, measured dimensions.
+    board: dict[str, Any] | None = None
+    cancel_requested: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -195,6 +231,170 @@ def _w2c(camera_xyz: tuple[float, float, float], quat_xyzw) -> tuple[np.ndarray,
     return R, -R @ np.asarray(camera_xyz, dtype=float)
 
 
+class _Pacer:
+    """Spreads a run over ``total_s`` seconds. Each unit of work owns a slot
+    on the progress bar; `finish(frac)` waits until that slot's time is up.
+    Progress only moves when a frame has really been processed, so slow
+    hardware simply runs late instead of showing a number that is not true."""
+
+    def __init__(self, job: SimJob, total_s: float | None):
+        self.job = job
+        self.total = total_s
+        self.t0 = time.monotonic()
+
+    def _check(self) -> None:
+        if self.job.cancel_requested:
+            raise SimRefused("stopped by the operator")
+
+    def _eta(self) -> None:
+        if self.total:
+            self.job.eta_s = round(max(0.0, self.t0 + self.total - time.monotonic()), 1)
+
+    def finish(self, frac: float) -> None:
+        """The unit of work ending at ``frac`` is processed: wait out its slot.
+        While waiting the bar creeps from the last slot's end towards this
+        one's, which it reaches when the slot is up (never before the frame
+        was processed, since this is only called after it)."""
+        self._check()
+        start = self.job.progress / 100.0
+        if self.total:
+            begin = self.t0 + start * self.total
+            due = self.t0 + frac * self.total
+            while (left := due - (now := time.monotonic())) > 0:
+                self._check()
+                self._eta()
+                part = (now - begin) / max(due - begin, 1e-6)
+                self.job.progress = round(100.0 * (start + (frac - start)
+                                                   * min(max(part, 0.0), 1.0)), 1)
+                time.sleep(min(0.25, left))
+        self.job.progress = round(100.0 * frac, 1)
+        self._eta()
+
+
+def _rings(path: list[ScanPathPoint]) -> list[float]:
+    return sorted({round(p.el_deg, 3) for p in path})
+
+
+def board_spec(model_state):
+    """The ChArUco board configured for calibration (8×8, 36 mm by default)."""
+    from calibration import BoardSpec
+
+    return BoardSpec(
+        squares_x=int(getattr(model_state, "charuco_squares_x", 8)),
+        squares_y=int(getattr(model_state, "charuco_squares_y", 8)),
+        square_length_mm=float(getattr(model_state, "charuco_square_length_mm", 36.0)),
+        marker_length_mm=float(getattr(model_state, "charuco_marker_length_mm", 26.64)),
+        aruco_dict_id=int(getattr(model_state, "aruco_dict_id", 5)),
+    )
+
+
+def make_board(spec, top_z: float):
+    """The board as a texture lying centred on the platform, the OpenCV board
+    to detect it with, and the board→world transform (OpenCV board frame:
+    origin at the top-left square corner, X right, Y down the image)."""
+    import cv2
+
+    from calibration import _build_board
+
+    cv_board = _build_board(spec)
+    sx = spec.squares_x * spec.square_length_mm
+    sy = spec.squares_y * spec.square_length_mm
+    m = BOARD_MARGIN_MM
+    w = int(round((sx + 2 * m) * BOARD_PX_PER_MM))
+    h = int(round((sy + 2 * m) * BOARD_PX_PER_MM))
+    img = cv_board.generateImage((w, h), marginSize=int(round(m * BOARD_PX_PER_MM)))
+    if img.ndim == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    z = top_z + BOARD_THICKNESS_MM
+    tex = sim_render.BoardTexture(image=img.astype(np.float32) / 255.0,
+                                  x0=-sx / 2 - m, y1=sy / 2 + m,
+                                  px_per_mm=BOARD_PX_PER_MM, z=z)
+    R_bw = np.diag([1.0, -1.0, -1.0])
+    t_bw = np.array([-sx / 2, sy / 2, z])
+    return tex, cv_board, R_bw, t_bw
+
+
+def board_points(plan: MotionPlan, n: int = BOARD_VIEWS) -> list[ScanPathPoint]:
+    """Where the board views are taken: once round at two heights, inside
+    the planner's elevation range, where the whole board is in view."""
+    d = plan.discrete
+    lo, hi = sorted((d.el_start_deg, d.el_max_deg))
+    els = [min(max(e, lo), hi) for e in (25.0, 45.0)]
+    step = 360.0 / n
+    return [ScanPathPoint(index=i, az_deg=round(i * step, 3), el_deg=els[i % 2])
+            for i in range(n)]
+
+
+class _BoardMeasure:
+    """The board phase's processing: find the board in each frame (OpenCV
+    ChArUco detection), solve the camera pose from it, and measure the model
+    by back-projecting its depth through that *estimated* pose."""
+
+    def __init__(self, cv_board, R_bw: np.ndarray, t_bw: np.ndarray, cad_mm):
+        self.cv_board = cv_board
+        self.R_bw, self.t_bw = R_bw, t_bw
+        k = SIM_INTRINSICS
+        self.K = np.array([[k.fx, 0, k.cx], [0, k.fy, k.cy], [0, 0, 1.0]])
+        self.points: list[np.ndarray] = []
+        self.t_err: list[float] = []
+        self.r_err: list[float] = []
+        self.corners: list[int] = []
+        self.cad_mm = [round(float(v), 1) for v in cad_mm]
+
+    def add(self, frame: sim_render.Frame, R_w2c: np.ndarray, t_w2c: np.ndarray) -> int:
+        import cv2
+
+        from calibration import detect_board
+
+        corners, ids = detect_board(cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY),
+                                    self.cv_board)
+        n = 0 if corners is None else len(corners)
+        self.corners.append(n)
+        if n < 6:
+            return n
+        obj, img = self.cv_board.matchImagePoints(corners, ids)
+        ok, rvec, tvec = cv2.solvePnP(obj * 1000.0, img, self.K, None)  # board in m
+        if not ok:
+            return n
+        R_bc, _ = cv2.Rodrigues(rvec)
+        t_bc = tvec.reshape(3)
+        # Against the pose the frame was really rendered from.
+        R_true = R_w2c @ self.R_bw
+        t_true = R_w2c @ self.t_bw + t_w2c
+        self.t_err.append(float(np.linalg.norm(t_bc - t_true)))
+        cos = np.clip((np.trace(R_bc.T @ R_true) - 1) / 2, -1.0, 1.0)
+        self.r_err.append(float(np.degrees(np.arccos(cos))))
+        # Back-project the model's pixels through the board-estimated pose.
+        d = frame.depth_object[::4, ::4]
+        v, u = np.nonzero(d > 0)
+        if len(u):
+            z = d[v, u].astype(np.float64)
+            px = np.column_stack([(u * 4 + 0.5 - self.K[0, 2]) / self.K[0, 0] * z,
+                                  (v * 4 + 0.5 - self.K[1, 2]) / self.K[1, 1] * z, z])
+            board_pts = (px - t_bc) @ R_bc          # R_bc^T (p - t)
+            self.points.append(board_pts @ self.R_bw.T + self.t_bw)
+        return n
+
+    def summary(self, done: int, total: int) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "views_done": done,
+            "views": total,
+            "located": len(self.t_err),
+            "corners_last": self.corners[-1] if self.corners else 0,
+            "corners_mean": round(float(np.mean(self.corners)), 1) if self.corners else 0,
+            "pose_error_mm": round(float(np.mean(self.t_err)), 2) if self.t_err else None,
+            "pose_error_deg": round(float(np.mean(self.r_err)), 3) if self.r_err else None,
+            "cad_size_mm": self.cad_mm,
+            "measured_size_mm": None,
+        }
+        if self.points:
+            pts = np.concatenate(self.points)
+            lo, hi = np.percentile(pts, [0.5, 99.5], axis=0)
+            out["measured_size_mm"] = [round(float(v), 1) for v in hi - lo]
+            out["measured_points"] = int(len(pts))
+        return out
+
+
 def _plan(model_state) -> tuple[MotionPlan, list[ScanPathPoint]]:
     try:
         plan = MotionPlan.model_validate(model_state.motion_plan)
@@ -218,9 +418,11 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     t_start = time.monotonic()
     job.status, job.stage = "running", "loading model"
     top_z = platform_top_z()
+    # On the board the model stands on the paper, not on the platform.
+    stand_z = top_z + (BOARD_THICKNESS_MM if opts.board else 0.0)
     try:
         sim_model = sim_render.load_model(upload, units=opts.units, fit_mm=opts.fit_mm,
-                                          up_axis=opts.up_axis, platform_top_z=top_z)
+                                          up_axis=opts.up_axis, platform_top_z=stand_z)
     except sim_render.ModelError as exc:
         raise SimRefused(str(exc)) from exc
     job.warnings.extend(sim_model.notes)
@@ -283,6 +485,9 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
         "renderer": "orbiter sim_render (numpy z-buffer, speckled albedo, sensor noise)",
         "reconstruction": None,
         "warnings": job.warnings,
+        "guided": opts.board,
+        "pace_s": opts.pace_s,
+        "board": None,
     }
     manifest = created.model_copy(update={
         "simulation": simulation,
@@ -294,21 +499,67 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     if on_scan_created is not None:
         on_scan_created(scan_id)
 
-    scene = sim_render.Scene.build(sim_model, top_z)
+    board_tex = None
+    if opts.board:
+        spec = board_spec(model)
+        board_tex, cv_board, R_bw, t_bw = make_board(spec, top_z)
+    scene = sim_render.Scene.build(sim_model, top_z, board_tex)
     k = SIM_INTRINSICS
     volume = sim_recon.TsdfVolume(bounds[0], bounds[1])
     rng = np.random.default_rng(int.from_bytes(job.job_id.encode()[:8], "little"))
     captures: list[Capture] = []
     empty_frames = 0
-    job.total, job.done, job.stage = len(path), 0, "rendering"
+    pacer = _Pacer(job, opts.pace_s)
+    rings = _rings(path)
+    w_board, w_scan = ((_W_BOARD, _W_SCAN) if opts.board else (0.0, 0.95))
 
-    for point in path:
+    def pose_of(point: ScanPathPoint):
         pose = camera_pose_at(point.az_deg, point.el_deg, geom)
         quat = (_level_camera_quat(pose.camera_xyz_mm, target) if opts.aim
                 else pose.camera_quat)
         if quat is None:
             raise RuntimeError("the pose model gave no camera orientation")
         R, t = _w2c(pose.camera_xyz_mm, quat)
+        return pose, quat, R, t
+
+    # ── phase 1: the model on the ChArUco board ──
+    if opts.board:
+        bpts = board_points(plan)
+        bdir = sim_dir / BOARD_DIR
+        bdir.mkdir(parents=True, exist_ok=True)
+        measure = _BoardMeasure(cv_board, R_bw, t_bw, sim_model.size_mm)
+        job.phase, job.stage = "board", "board views"
+        job.total, job.done = len(bpts), 0
+        job.board = measure.summary(0, len(bpts))
+        b_rings = sorted({p.el_deg for p in bpts})
+        for i, point in enumerate(bpts):
+            job.current = {"kind": "board", "index": i, "count": len(bpts),
+                           "az_deg": point.az_deg, "el_deg": point.el_deg,
+                           "ring": b_rings.index(point.el_deg), "rings": len(b_rings)}
+            _pose, _q, R, t = pose_of(point)
+            frame = sim_render.render(scene, R, t, k,
+                                      sim_render.light_dir_for(point.az_deg), rng=rng)
+            name = f"SIMULATED_board_{i:02d}.jpg"
+            (bdir / name).write_bytes(sim_render.encode_jpeg(frame.rgb))
+            measure.add(frame, R, t)
+            job.latest_frame = f"/scans/{scan_id}/simulated/board/{name}"
+            job.done = i + 1
+            job.board = measure.summary(i + 1, len(bpts))
+            pacer.finish(w_board * (i + 1) / len(bpts))
+        if not job.board.get("located"):
+            job.warnings.append("the board was not found in any board view")
+        simulation["board"] = job.board
+        manifest = manifest.model_copy(update={"simulation": simulation})
+        storage.write_manifest(manifest)
+
+    # ── phase 2: the scan path ──
+    job.total, job.done, job.stage, job.phase = len(path), 0, "rendering", "scan"
+
+    for i, point in enumerate(path):
+        job.current = {"kind": "scan", "index": i, "count": len(path),
+                       "az_deg": point.az_deg, "el_deg": point.el_deg,
+                       "ring": rings.index(round(point.el_deg, 3)), "rings": len(rings)}
+        pose, quat, R, t = pose_of(point)
         frame = sim_render.render(scene, R, t, k, sim_render.light_dir_for(point.az_deg),
                                   rng=rng)
         if not np.any(frame.depth_object > 0):
@@ -343,9 +594,13 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
         depth = sim_recon.degrade_depth(frame.depth_object, frame.grazing, rng, volume.stats)
         volume.integrate(depth, frame.depth_any, frame.rgb, R, t, k)
         job.done += 1
+        job.latest_frame = f"/captures/{cap_id}/full"
         if job.done % 8 == 0 or job.done == job.total:
             manifest = manifest.model_copy(update={"captures": list(captures)})
             storage.write_manifest(manifest)
+        pacer.finish(w_board + w_scan * (i + 1) / len(path))
+    job.current = None
+    job.phase = "finish"
     t_render = time.monotonic() - t_start
 
     if empty_frames:
@@ -388,6 +643,7 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     manifest = manifest.model_copy(update={"captures": list(captures),
                                            "simulation": simulation})
     storage.write_manifest(manifest)
+    job.progress, job.eta_s = 100.0, 0.0 if opts.pace_s else None
     return scan_id
 
 
@@ -443,10 +699,11 @@ async def run_job(job: SimJob, upload: Path, opts: SimOptions) -> None:
     _ui_log("I", f"simulated scan of {job.source_name} started")
     try:
         scan_id = await asyncio.to_thread(run_simulation, job, upload, opts, created)
-        job.status, job.stage = "done", "done"
+        job.status, job.stage, job.phase = "done", "done", "done"
         _ui_log("I", f"simulated scan {scan_id} done ({job.total} frames, mesh written)")
     except Exception as exc:  # noqa: BLE001 — the job reports every failure
-        job.status, job.stage = "failed", "failed"
+        job.status, job.stage, job.phase = "failed", "failed", "failed"
+        job.current = None
         job.error = str(exc) if isinstance(exc, (SimRefused, sim_recon.ReconError)) \
             else f"{type(exc).__name__}: {exc}"
         if not isinstance(exc, SimRefused):

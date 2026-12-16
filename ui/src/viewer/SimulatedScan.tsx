@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { API_BASE, getJson } from './api';
+import { GuidedScan } from './GuidedScan';
 import { LibraryScene } from './LibraryScene';
 import type { SceneNode } from './protocol';
 import { cls } from './ui';
@@ -40,7 +41,7 @@ export function SimBadge({ className = '' }: { className?: string }) {
   );
 }
 
-interface SimJob {
+export interface SimJob {
   job_id: string;
   source_name: string;
   status: 'queued' | 'running' | 'done' | 'failed';
@@ -50,9 +51,33 @@ interface SimJob {
   scan_id: string | null;
   error: string | null;
   warnings: string[];
+  /** 0..100, from the frames processed (paced in a guided run). */
+  progress?: number;
+  phase?: string;
+  current?: {
+    kind: 'board' | 'scan';
+    index: number;
+    count: number;
+    az_deg: number;
+    el_deg: number;
+    ring: number;
+    rings: number;
+  } | null;
+  latest_frame?: string | null;
+  eta_s?: number | null;
+  board?: {
+    views_done: number;
+    views: number;
+    located: number;
+    corners_last: number;
+    pose_error_mm: number | null;
+    pose_error_deg: number | null;
+    cad_size_mm: number[];
+    measured_size_mm: number[] | null;
+  } | null;
 }
 
-const ACCEPT = '.stl,.obj,.glb,.gltf,.ply,.off';
+export const ACCEPT = '.stl,.obj,.glb,.gltf,.ply,.off';
 
 /** Upload card. `onDone` gets the new scan id (the Library loads it). */
 export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
@@ -65,6 +90,7 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
   const [job, setJob] = useState<SimJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [guided, setGuided] = useState(false);
 
   const running = job !== null && (job.status === 'queued' || job.status === 'running');
 
@@ -186,6 +212,15 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
           <Button size="sm" disabled={!file || running || sending} onClick={start}>
             {running ? 'Running…' : sending ? 'Uploading…' : 'Run simulated scan'}
           </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!file || running || sending}
+            onClick={() => setGuided(true)}
+            title="Step-by-step camera and laser prompts, the live camera feed in a big window, and a paced run of about 4½ minutes. Still a simulated scan."
+          >
+            Guided demo…
+          </Button>
           {job && (
             <span className="truncate text-[12px] text-inkdim">
               {job.status === 'done'
@@ -214,6 +249,14 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
           <span className="text-[12px] text-red-300">✕ {error ?? job?.error}</span>
         )}
       </div>
+      {guided && file && (
+        <GuidedScan
+          file={file}
+          options={{ units, fitMm, upAxis, aim }}
+          onClose={() => setGuided(false)}
+          onOpenScan={onDone}
+        />
+      )}
     </div>
   );
 }
@@ -236,7 +279,7 @@ interface Simulation {
   } | null;
 }
 
-function meshNode(url: string): SceneNode {
+export function meshNode(url: string): SceneNode {
   return {
     id: 'sim-mesh',
     parent: null,

@@ -137,6 +137,31 @@ EXIF ImageDescription on every JPEG, the `SIMULATED_*` file names and
 are exact by construction and the mesh is not reconstructed from the photos,
 so it says nothing about the rig's accuracy.
 
+**Guided demo…** runs the same simulated scan as a walk-through, for showing
+the scanner while the motors and encoders are not working:
+
+1. Setup prompts, one at a time: lay the ChArUco board on the platform, put
+   the model on it, connect the phone (ticked off by itself when the stream is
+   live), place the camera to the right, tilt it until the board is in view,
+   switch the line laser on and tilt it across the model.
+2. The model stands on a rendered ChArUco board (the one configured for
+   calibration). The run starts with 12 views of it on the board; OpenCV
+   finds the board in each, solves the camera pose from it and measures the
+   model through that pose. The card shows the size next to the CAD size and
+   the pose error. Then the Motion planner's path is rendered as usual.
+3. The run is paced to about 4.5 minutes (`pace_s`, default 270). Each frame
+   gets a slot, and the prompt says where to move the rig for it ("rotate the
+   platform +20° to 40°", "tilt the camera arm up to 30°"). The percentage
+   only reaches a frame's mark once that frame has been rendered and
+   processed. The live phone feed fills the big window in the middle; with no
+   phone it shows the newest render, labelled simulated.
+4. At 100 % **Execute** shows the generated mesh. **Stop** cancels the run
+   (`POST /scans/simulate/jobs/{id}/cancel`); the scan stays, marked failed.
+
+The guided run is still a simulated scan, labelled as above. Its board views
+are saved as `simulated/board/SIMULATED_board_NN.jpg`, and the measurement is
+under `simulation.board` in the manifest.
+
 ## 4. Use the Native CV Workbench
 
 ```bash
