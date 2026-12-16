@@ -217,8 +217,8 @@ def export_mesh(mesh, ply_path, glb_path) -> None:
     v = np.asarray(gl.vertices)
     gl.vertices = np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]) / 1000.0
     scene = trimesh.Scene()
-    scene.add_geometry(gl, node_name="SIMULATED_scan_mesh", geom_name="SIMULATED_scan_mesh")
-    scene.metadata["extras"] = {"orbiter": "SIMULATED scan mesh - not from a real capture"}
+    scene.add_geometry(gl, node_name="VIRTUAL_scan_mesh", geom_name="VIRTUAL_scan_mesh")
+    scene.metadata["extras"] = {"orbiter": "VIRTUAL scan mesh - rendered from a CAD model, not from a real capture"}
     glb = trimesh.exchange.gltf.export_glb(scene, include_normals=True)
     with open(glb_path, "wb") as f:
         f.write(_with_matte_material(glb))
@@ -240,7 +240,7 @@ def _with_matte_material(glb: bytes) -> bytes:
     doc = json.loads(glb[20:20 + json_len])
     rest = glb[20 + json_len:]
     doc["materials"] = [{
-        "name": "SIMULATED_scan",
+        "name": "VIRTUAL_scan",
         "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1],
                                  "metallicFactor": 0.0, "roughnessFactor": 0.85},
         "doubleSided": True,

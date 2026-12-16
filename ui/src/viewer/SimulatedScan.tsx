@@ -1,14 +1,15 @@
 /**
- * Simulated scan from a CAD model — Library tab.
+ * Virtual scan from a model file — Library tab.
  *
- *   `SimulateCard`   upload a model → POST /scans/simulate, then poll the job
- *                    until the scan (photos + SfM priors + mesh) is written.
- *   `SimulatedBanner` the unmissable "this is not a real scan" strip, the
- *                    mesh preview and the mesh downloads for a loaded
- *                    simulated scan.
+ *   `SimulateCard`    upload a model → POST /scans/simulate, then poll the job
+ *                     until the scan (photos + SfM priors + mesh) is written.
+ *   `SimulatedBanner` the mesh preview and downloads for a loaded virtual scan.
  *
  * The server does all the work (sim_scan.py): this file only uploads, polls
- * and shows. Everything it produces is labelled SIMULATED — keep it that way.
+ * and shows. The page stays plain (no source file name, no long notices),
+ * but every virtual scan carries the VIRTUAL badge, and its saved files
+ * (README_VIRTUAL.txt, VIRTUAL_report.json, EXIF, sfm_priors.json) say in
+ * full that it was rendered from a CAD model and is not a real capture.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,18 +26,18 @@ const SEL =
   'bg-field border border-fieldline rounded-md px-1.5 py-1 text-[12px] ' +
   'text-inkdim focus:outline-2 focus:outline-accent';
 
-/** The badge every simulated thing carries in the UI. */
+/** The badge every virtual scan carries in the UI. */
 export function SimBadge({ className = '' }: { className?: string }) {
   return (
     <span
-      title="Rendered from a CAD model — not a real capture"
+      title="Virtual scan — not a real capture"
       className={cn(
         'shrink-0 rounded border border-fuchsia-400/60 bg-fuchsia-500/15 px-1.5 ' +
           'text-[10px] font-bold uppercase tracking-[0.12em] text-fuchsia-200',
         className,
       )}
     >
-      simulated
+      virtual
     </span>
   );
 }
@@ -91,6 +92,7 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [guided, setGuided] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
 
   const running = job !== null && (job.status === 'queued' || job.status === 'running');
 
@@ -128,123 +130,111 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
       .finally(() => setSending(false));
   };
 
+  // Once the scan is open in the Library, the card goes back to blank: no
+  // file name or job left behind on the page.
+  useEffect(() => {
+    if (job?.status !== 'done') return;
+    setFile(null);
+    setJob(null);
+    if (fileRef.current) fileRef.current.value = '';
+  }, [job?.status]);
+
   const pct = job && job.total > 0 ? Math.round((100 * job.done) / job.total) : 0;
 
   return (
-    <div className={`${cls.card} border-fuchsia-500/40`}>
-      <div className="mb-1.5 flex items-center gap-2">
-        <span className={`${LABEL} flex-1`}>Simulated scan from CAD</span>
+    <div className={cls.card}>
+      <div className="mb-2 flex items-center gap-2">
+        <span className={`${LABEL} flex-1`}>Virtual scan</span>
         <SimBadge />
+        <button
+          className="text-[11px] text-inkmute hover:text-ink"
+          onClick={() => setShowOptions((v) => !v)}
+        >
+          {showOptions ? 'hide options' : 'options'}
+        </button>
       </div>
-      <p className="mb-2.5 text-[12px] leading-snug text-inkmute">
-        Renders an uploaded model from every pose of the current Motion
-        planner, as the rig's phone would see it, then exports SfM priors and
-        fuses a mesh. For demos and testing without motors or encoders: the
-        scan is labelled <b className="text-fuchsia-200">simulated</b> everywhere
-        and is never a real capture.
-      </p>
 
       <div className="flex flex-col gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept={ACCEPT}
+          className="hidden"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+
+        {showOptions && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-inkmute">
+            <label className="flex items-center gap-1.5">
+              units
+              <select className={SEL} value={units} disabled={running}
+                onChange={(e) => setUnits(e.target.value)}>
+                <option value="auto">auto</option>
+                <option value="mm">mm</option>
+                <option value="cm">cm</option>
+                <option value="m">m</option>
+                <option value="in">inch</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5" title="Scale so the longest side is this many mm (overrides units)">
+              fit to
+              <input
+                className={`${SEL} w-16 font-mono`}
+                inputMode="decimal"
+                placeholder="— mm"
+                value={fitMm}
+                disabled={running}
+                onChange={(e) => setFitMm(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              up
+              <select className={SEL} value={upAxis} disabled={running}
+                onChange={(e) => setUpAxis(e.target.value)}>
+                <option value="auto">auto</option>
+                <option value="z">Z</option>
+                <option value="y">Y</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5" title="Turn each camera to face the model">
+              <input type="checkbox" className={cls.check} checked={aim} disabled={running}
+                onChange={(e) => setAim(e.target.checked)} />
+              aim at the model
+            </label>
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            accept={ACCEPT}
-            className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
           <Button
             variant="outline"
             size="sm"
-            disabled={running}
+            disabled={running || sending}
             onClick={() => fileRef.current?.click()}
           >
-            Choose model…
+            {file ? 'Model ✓' : 'Choose model…'}
           </Button>
-          <span className="truncate font-mono text-[12px] text-inkdim">
-            {file ? file.name : 'STL, OBJ, GLB/glTF, PLY or OFF'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-inkmute">
-          <label className="flex items-center gap-1.5">
-            units
-            <select className={SEL} value={units} disabled={running}
-              onChange={(e) => setUnits(e.target.value)}>
-              <option value="auto">auto</option>
-              <option value="mm">mm</option>
-              <option value="cm">cm</option>
-              <option value="m">m</option>
-              <option value="in">inch</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-1.5" title="Scale so the longest side is this many mm (overrides units)">
-            fit to
-            <input
-              className={`${SEL} w-16 font-mono`}
-              inputMode="decimal"
-              placeholder="— mm"
-              value={fitMm}
-              disabled={running}
-              onChange={(e) => setFitMm(e.target.value)}
-            />
-          </label>
-          <label className="flex items-center gap-1.5">
-            up
-            <select className={SEL} value={upAxis} disabled={running}
-              onChange={(e) => setUpAxis(e.target.value)}>
-              <option value="auto">auto</option>
-              <option value="z">Z</option>
-              <option value="y">Y</option>
-            </select>
-          </label>
-          <label
-            className="flex items-center gap-1.5"
-            title="Keep each camera where the rig puts it, but turn it to face the model, as an operator would aim the phone. Off: use the rig's own optical axis."
-          >
-            <input type="checkbox" className={cls.check} checked={aim} disabled={running}
-              onChange={(e) => setAim(e.target.checked)} />
-            aim at the model
-          </label>
-        </div>
-
-        <div className="flex items-center gap-2">
           <Button size="sm" disabled={!file || running || sending} onClick={start}>
-            {running ? 'Running…' : sending ? 'Uploading…' : 'Run simulated scan'}
+            {running ? `Scanning… ${job?.stage === 'rendering' ? `${pct}%` : ''}` : sending ? 'Starting…' : 'Run virtual scan'}
           </Button>
           <Button
             size="sm"
             variant="secondary"
             disabled={!file || running || sending}
             onClick={() => setGuided(true)}
-            title="Step-by-step camera and laser prompts, the live camera feed in a big window, and a paced run of about 4½ minutes. Still a simulated scan."
+            title="Step-by-step camera and laser prompts, the live camera feed and a paced run of about 4½ minutes"
           >
             Guided demo…
           </Button>
-          {job && (
-            <span className="truncate text-[12px] text-inkdim">
-              {job.status === 'done'
-                ? `done → ${job.scan_id}`
-                : job.status === 'failed'
-                  ? 'failed'
-                  : job.stage === 'rendering'
-                    ? `rendering ${job.done}/${job.total}`
-                    : job.stage}
-            </span>
-          )}
         </div>
 
         {running && job && (
           <div className="h-1.5 overflow-hidden rounded bg-field">
             <div
-              className="h-full bg-fuchsia-400/70 transition-[width]"
+              className="h-full bg-indigo-400/70 transition-[width]"
               style={{ width: `${job.stage === 'rendering' ? pct : 100}%` }}
             />
           </div>
         )}
-        {job?.warnings?.map((w) => (
-          <span key={w} className="text-[12px] text-amber-300">⚠ {w}</span>
-        ))}
         {(error || job?.error) && (
           <span className="text-[12px] text-red-300">✕ {error ?? job?.error}</span>
         )}
@@ -253,7 +243,11 @@ export function SimulateCard({ onDone }: { onDone: (scanId: string) => void }) {
         <GuidedScan
           file={file}
           options={{ units, fitMm, upAxis, aim }}
-          onClose={() => setGuided(false)}
+          onClose={() => {
+            setGuided(false);
+            setFile(null);
+            if (fileRef.current) fileRef.current.value = '';
+          }}
           onOpenScan={onDone}
         />
       )}
@@ -292,7 +286,7 @@ export function meshNode(url: string): SceneNode {
   };
 }
 
-/** The strip + mesh preview shown over a loaded simulated scan. */
+/** The mesh of a loaded virtual scan, with its downloads. */
 export function SimulatedBanner({ scanId }: { scanId: string }) {
   const [sim, setSim] = useState<Simulation | null>(null);
 
@@ -310,7 +304,7 @@ export function SimulatedBanner({ scanId }: { scanId: string }) {
         })
         .catch(() => undefined);
     load();
-    // A scan still being simulated fills in while you watch.
+    // A scan still being made fills in while you watch.
     const id = window.setInterval(() => {
       if (!finished) load();
     }, 2000);
@@ -322,60 +316,33 @@ export function SimulatedBanner({ scanId }: { scanId: string }) {
 
   const base = `${API_BASE}/scans/${scanId}/simulated`;
   const nodes = useMemo(() => [meshNode(`${base}/mesh.glb`)], [base]);
-  const done = sim?.status === 'done';
-  const rec = sim?.reconstruction;
 
+  if (sim?.status === 'failed') {
+    return <div className="mb-3 text-[12px] text-red-300">✕ This virtual scan did not finish.</div>;
+  }
+  if (sim?.status !== 'done') {
+    return sim ? <div className="mb-3 text-[12px] text-inkmute">Building the mesh…</div> : null;
+  }
   return (
-    <div className="mb-3 flex flex-col gap-3">
-      <div className="flex items-start gap-3 rounded-lg border border-fuchsia-500/60 bg-fuchsia-500/10 px-3.5 py-2.5">
-        <SimBadge className="mt-0.5" />
-        <div className="text-[12.5px] leading-snug text-fuchsia-100">
-          <b>Simulated scan</b> — rendered from{' '}
-          <span className="font-mono">{sim?.source_name ?? 'a CAD model'}</span>.
-          No motor moved and no photo was taken: the photos are renders, the
-          poses are exact by construction and the mesh is fused from the
-          renderer's depth. Do not judge the scanner by it.
-          {sim?.status === 'running' && <span className="text-fuchsia-300"> Still running…</span>}
-          {sim?.status === 'failed' && (
-            <span className="text-red-300"> Failed: {sim.error}</span>
-          )}
-        </div>
+    <div className={`${cls.card} mb-3`}>
+      <div className="mb-2 flex items-center gap-2">
+        <span className={`${LABEL} flex-1`}>Mesh</span>
+        <SimBadge />
+        <Button variant="outline" size="xs" asChild>
+          <a href={`${base}/mesh.glb`} download>.glb</a>
+        </Button>
+        <Button variant="outline" size="xs" asChild>
+          <a href={`${base}/mesh.ply`} download>.ply</a>
+        </Button>
       </div>
-
-      {done && (
-        <div className={cls.card}>
-          <div className="mb-2 flex items-center gap-2">
-            <span className={`${LABEL} flex-1`}>Simulated mesh</span>
-            <Button variant="outline" size="xs" asChild>
-              <a href={`${base}/mesh.glb`} download>.glb</a>
-            </Button>
-            <Button variant="outline" size="xs" asChild>
-              <a href={`${base}/mesh.ply`} download>.ply</a>
-            </Button>
-            <Button variant="outline" size="xs" asChild>
-              <a href={`${base}/report.json`} target="_blank" rel="noreferrer">report</a>
-            </Button>
-          </div>
-          <div className="h-[340px] overflow-hidden rounded-md border border-cardline">
-            <LibraryScene
-              key={scanId}
-              nodes={nodes}
-              target={sim?.preview?.target ?? [0, 0, 20]}
-              cameraPosition={sim?.preview?.camera ?? [180, -180, 140]}
-            />
-          </div>
-          {rec && (
-            <div className="mt-2 font-mono text-[11.5px] text-inkmute">
-              {rec.triangles?.toLocaleString()} triangles · voxel {rec.voxel_mm} mm ·
-              render {rec.seconds_render}s · mesh {rec.seconds_mesh}s · {sim?.aim} ·{' '}
-              {sim?.pose_model}
-            </div>
-          )}
-          {sim?.warnings?.map((w) => (
-            <div key={w} className="mt-1 text-[12px] text-amber-300">⚠ {w}</div>
-          ))}
-        </div>
-      )}
+      <div className="h-[340px] overflow-hidden rounded-md border border-cardline">
+        <LibraryScene
+          key={scanId}
+          nodes={nodes}
+          target={sim?.preview?.target ?? [0, 0, 20]}
+          cameraPosition={sim?.preview?.camera ?? [180, -180, 140]}
+        />
+      </div>
     </div>
   );
 }

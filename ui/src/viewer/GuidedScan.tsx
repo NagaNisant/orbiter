@@ -208,13 +208,13 @@ export function GuidedScan({
     form.append('aim', options.aim ? 'true' : 'false');
     form.append('guided', 'true');
     form.append('pace_s', String(PACE_S));
-    setPrompt({ title: 'Uploading the model…', detail: file.name });
+    setPrompt({ title: 'Getting ready…', detail: '' });
     fetch(`${API_BASE}/scans/simulate`, { method: 'POST', body: form })
       .then(async (r) => {
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.detail ?? `HTTP ${r.status}`);
         setJob(body as SimJob);
-        setPrompt({ title: 'Loading the model…', detail: 'The first board view is next.' });
+        setPrompt({ title: 'Getting ready…', detail: 'The first board view is next.' });
       })
       .catch((e) => {
         setError(e instanceof Error ? e.message : String(e));
@@ -260,11 +260,7 @@ export function GuidedScan({
       {/* ── header ── */}
       <div className="flex items-center gap-3 border-b border-fuchsia-500/40 bg-fuchsia-500/10 px-5 py-2.5">
         <SimBadge />
-        <span className="text-[14px] font-semibold text-ink">Guided demo scan</span>
-        <span className="truncate font-mono text-[12px] text-inkdim">{file.name}</span>
-        <span className="flex-1 text-[12px] text-fuchsia-200/90">
-          Simulated from the CAD model: not a real scan. Motors and encoders are not used.
-        </span>
+        <span className="flex-1 text-[14px] font-semibold text-ink">Guided demo scan</span>
         <Button variant={running ? 'destructive' : 'outline'} size="sm" onClick={stop}>
           {running ? 'Stop' : 'Close'}
         </Button>
@@ -286,7 +282,7 @@ export function GuidedScan({
             ) : showFeed ? (
               <StreamView turns={turns} variant="full" aspect={16 / 9} />
             ) : latest ? (
-              <img src={latest} alt="simulated render" className="h-full w-full object-contain" />
+              <img src={latest} alt="virtual render" className="h-full w-full object-contain" />
             ) : (
               <div className="px-8 text-center text-[14px] text-inkmute">
                 {status?.connected === false || !live
@@ -308,7 +304,7 @@ export function GuidedScan({
                 </span>
               ) : latest ? (
                 <span className="rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
-                  {live ? 'Simulated render' : 'Camera offline · simulated render'}
+                  {live ? 'Virtual render' : 'Camera offline · virtual render'}
                 </span>
               ) : null}
               {(executed || !showFeed) && <SimBadge className="bg-fuchsia-950/85" />}
@@ -318,7 +314,7 @@ export function GuidedScan({
                 onClick={() => setShowRender((v) => !v)}
                 className="absolute right-3 top-3 rounded bg-black/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:text-white"
               >
-                {showRender ? 'show live camera' : 'show simulated render'}
+                {showRender ? 'show live camera' : 'show virtual render'}
               </button>
             )}
           </div>
@@ -426,8 +422,7 @@ export function GuidedScan({
             <div className="rounded-xl border border-emerald-400/60 bg-emerald-500/10 p-4">
               <div className="text-[20px] font-semibold text-ink">Scan complete</div>
               <p className="mt-2 text-[13px] leading-snug text-inkdim">
-                All views are processed. Execute to see the mesh it produced (simulated, from the
-                CAD model).
+                All views are processed. Execute to see the generated mesh.
               </p>
               <div className="mt-4 flex gap-2">
                 {!executed ? (
@@ -470,24 +465,17 @@ export function GuidedScan({
             <div className="rounded-xl border border-cardline bg-zinc-900/60 p-4 text-[13px]">
               <div className="mb-2 flex items-center gap-2">
                 <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-inkdim">
-                  Dimensions from the board
+                  Dimensions
                 </span>
-                <SimBadge />
               </div>
               <div className="font-mono text-[18px] text-ink">
                 {board.measured_size_mm
                   ? board.measured_size_mm.map((v) => v.toFixed(1)).join(' × ') + ' mm'
                   : 'measuring…'}
               </div>
-              <div className="mt-1 font-mono text-[12px] text-inkmute">
-                CAD {board.cad_size_mm.map((v) => v.toFixed(1)).join(' × ')} mm
-              </div>
               <div className="mt-2 text-[12px] text-inkmute">
                 Board found in {board.located} of {board.views_done} views
-                {board.views_done < board.views && ` (${board.views} to take)`} · {board.corners_last} corners
-                in the last one
-                {board.pose_error_mm != null &&
-                  ` · pose error ${board.pose_error_mm.toFixed(2)} mm, ${board.pose_error_deg?.toFixed(2)}°`}
+                {board.views_done < board.views && ` (${board.views} to take)`}
               </div>
             </div>
           )}

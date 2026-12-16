@@ -182,7 +182,7 @@ def load_model(path: str | Path, *, units: str = "auto", fit_mm: float | None = 
                          f"({', '.join(MODEL_EXTENSIONS)})")
     verts, faces, colours = _read_file(path, ext)
     if len(faces) > MAX_FACES:
-        raise ModelError(f"the model has {len(faces):,} triangles; the simulated scan "
+        raise ModelError(f"the model has {len(faces):,} triangles; the virtual scan "
                          f"takes at most {MAX_FACES:,}. Decimate it first.")
     if not np.all(np.isfinite(verts)):
         raise ModelError("the model has vertices that are not finite numbers")
@@ -590,7 +590,7 @@ def render(scene: Scene, R_w2c: np.ndarray, t_w2c: np.ndarray, k: Intrinsics,
 
 #: EXIF ImageDescription stamped into every simulated photo, so a frame that
 #: leaves its scan folder still says what it is.
-SIMULATED_EXIF_TEXT = "ORBITER SIMULATED SCAN - rendered from a CAD model, not a photograph"
+SIMULATED_EXIF_TEXT = "ORBITER VIRTUAL SCAN - rendered from a CAD model, not a photograph"
 
 
 def encode_jpeg(rgb: np.ndarray, quality: int = 92) -> bytes:
@@ -602,7 +602,7 @@ def encode_jpeg(rgb: np.ndarray, quality: int = 92) -> bytes:
     exif = Image.Exif()
     exif[0x010E] = SIMULATED_EXIF_TEXT       # ImageDescription
     exif[0x0131] = "orbiter-server sim_scan"  # Software
-    exif[0x010F] = "SIMULATED"                # Make
+    exif[0x010F] = "VIRTUAL"                # Make
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=quality, exif=exif.tobytes())
     return buf.getvalue()

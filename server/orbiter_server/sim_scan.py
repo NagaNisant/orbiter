@@ -23,10 +23,13 @@ rig and the phone swapped for a renderer:
    into a mesh (`sim_recon`).
 
 **Nothing produced here can pass for a real scan.** The manifest carries a
-``simulation`` block and the ``simulated`` tag, every capture is
-``simulated: true``, every JPEG says so in its EXIF, `sfm_priors.json` says
-``"simulated": true``, the mesh files are named ``SIMULATED_mesh.*`` next to
-a ``README_SIMULATED.txt``, and the Library shows a SIMULATED badge.
+``simulation`` block (``"virtual": true``) and the ``virtual`` tag, every
+capture is ``simulated: true``, every JPEG says VIRTUAL SCAN in its EXIF,
+`sfm_priors.json` says ``"virtual": true``, the files are named
+``VIRTUAL_*`` next to a ``README_VIRTUAL.txt``, and the Library shows a
+VIRTUAL badge. (The UI calls these scans *virtual*; the code and the JSON
+keys still say ``simulation``/``simulated`` so scans saved before the rename
+keep loading.)
 """
 
 from __future__ import annotations
@@ -89,29 +92,35 @@ BOARD_VIEWS = 12
 #: Share of the progress bar each phase takes in a guided run.
 _W_BOARD, _W_SCAN = 0.20, 0.75
 
-SIM_DIR = "simulated"
+SIM_DIR = "virtual"
+#: Where scans made before the rename to "virtual" keep their outputs.
+LEGACY_SIM_DIR = "simulated"
 BOARD_DIR = "board"
-MESH_PLY = "SIMULATED_mesh.ply"
-MESH_GLB = "SIMULATED_mesh.glb"
-REPORT = "SIMULATED_report.json"
-README = "README_SIMULATED.txt"
+MESH_PLY = "VIRTUAL_mesh.ply"
+MESH_GLB = "VIRTUAL_mesh.glb"
+REPORT = "VIRTUAL_report.json"
+README = "README_VIRTUAL.txt"
+#: The same files in scans made before the rename.
+LEGACY_NAMES = {MESH_PLY: "SIMULATED_mesh.ply", MESH_GLB: "SIMULATED_mesh.glb",
+                REPORT: "SIMULATED_report.json", README: "README_SIMULATED.txt"}
+WARNING = "VIRTUAL SCAN - rendered from a CAD model; not a real capture"
 
 _README_TEXT = """\
-SIMULATED SCAN - NOT A REAL CAPTURE
-===================================
+VIRTUAL SCAN - NOT A REAL CAPTURE
+=================================
 
-Everything in this scan was produced by Orbiter's simulated scan from an
+Everything in this scan was produced by Orbiter's virtual scan from an
 uploaded CAD model ({source}). No motor moved, no encoder was read and no
 photograph was taken:
 
 * the photos are renders of the model, from the camera poses the rig would
-  use for the scan plan (EXIF ImageDescription says SIMULATED);
+  use for the scan plan (EXIF ImageDescription says VIRTUAL SCAN);
 * the poses are exact by construction, so they say nothing about the rig's
   real accuracy;
 * in a guided demo the ChArUco board, and the views of the model on it,
   are renders too; the measured size comes from the renderer's depth;
 * {mesh_ply} / {mesh_glb} were fused from the renderer's own depth (with
-  simulated noise), not reconstructed from the photographs by COLMAP.
+  added noise), not reconstructed from the photographs by COLMAP.
 
 Use it for demos and for testing the software. Do not use it to judge the
 scanner, and do not mix it with real scans.
@@ -176,6 +185,22 @@ _jobs_lock = threading.Lock()
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def scan_output_dir(scan_id: str) -> Path:
+    """A virtual scan's output folder (the pre-rename one if that is what it has)."""
+    base = settings.scans_dir / scan_id
+    legacy = base / LEGACY_SIM_DIR
+    return legacy if legacy.is_dir() and not (base / SIM_DIR).is_dir() else base / SIM_DIR
+
+
+def output_file(scan_id: str, name: str) -> Path:
+    """One of a virtual scan's files, under its current or pre-rename name."""
+    d = scan_output_dir(scan_id)
+    p = d / name
+    if not p.is_file() and name in LEGACY_NAMES:
+        p = d / LEGACY_NAMES[name]
+    return p
 
 
 def get_job(job_id: str) -> SimJob | None:
@@ -458,9 +483,9 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     shutil.copy2(upload, sim_dir / "source" / job.source_name)
 
     simulation: dict[str, Any] = {
-        "simulated": True,
+        "virtual": True,
         "status": "running",
-        "warning": "SIMULATED SCAN - rendered from a CAD model; not a real capture",
+        "warning": WARNING,
         "source_file": f"{SIM_DIR}/source/{job.source_name}",
         "source_name": job.source_name,
         "job_id": job.job_id,
@@ -491,9 +516,9 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     }
     manifest = created.model_copy(update={
         "simulation": simulation,
-        "tags": ["simulated"],
-        "notes": (f"SIMULATED SCAN from {job.source_name} - rendered, not photographed. "
-                  "Not a real capture."),
+        "tags": ["virtual"],
+        "notes": (f"VIRTUAL SCAN from {job.source_name} - rendered from a CAD model, "
+                  "not photographed. Not a real capture."),
     })
     storage.write_manifest(manifest)
     if on_scan_created is not None:
@@ -539,7 +564,7 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
             _pose, _q, R, t = pose_of(point)
             frame = sim_render.render(scene, R, t, k,
                                       sim_render.light_dir_for(point.az_deg), rng=rng)
-            name = f"SIMULATED_board_{i:02d}.jpg"
+            name = f"VIRTUAL_board_{i:02d}.jpg"
             (bdir / name).write_bytes(sim_render.encode_jpeg(frame.rgb))
             measure.add(frame, R, t)
             job.latest_frame = f"/scans/{scan_id}/simulated/board/{name}"
@@ -619,7 +644,7 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     mesh = volume.mesh()
     sim_recon.export_mesh(mesh, sim_dir / MESH_PLY, sim_dir / MESH_GLB)
     recon = {
-        "method": ("SIMULATED: the renderer's depth maps, degraded like MVS depth "
+        "method": ("VIRTUAL: the renderer's depth maps, degraded like MVS depth "
                    f"({sim_recon.DEPTH_NOISE_FRAC:.1%} noise, samples beyond "
                    f"{sim_recon.MAX_GRAZING_DEG:g} deg dropped), fused in a TSDF and "
                    "meshed with marching cubes. Not COLMAP, not from the photographs."),
@@ -651,7 +676,7 @@ def _mark_failed(scan_id: str, message: str) -> None:
     """Say on the scan itself that its simulation did not finish."""
     try:
         manifest = storage.read_manifest(scan_id)
-        sim = dict(manifest.simulation or {"simulated": True})
+        sim = dict(manifest.simulation or {"virtual": True})
         sim.update(status="failed", error=message, finished=_now())
         storage.write_manifest(manifest.model_copy(update={"simulation": sim}))
     except Exception:  # noqa: BLE001
@@ -677,7 +702,7 @@ def new_job(source_name: str, opts: SimOptions) -> SimJob:
         running = next((j for j in _jobs.values()
                         if j.status in ("queued", "running")), None)
         if running is not None:
-            raise SimRefused(f"a simulated scan of {running.source_name} is still "
+            raise SimRefused(f"a virtual scan of {running.source_name} is still "
                              "running; wait for it to finish")
         job = SimJob(job_id=secrets.token_hex(6), source_name=safe_name(source_name),
                      options=asdict(opts), started=_now())
@@ -696,11 +721,11 @@ async def run_job(job: SimJob, upload: Path, opts: SimOptions) -> None:
     def created(_scan_id: str) -> None:
         loop.call_soon_threadsafe(scan_task.publish_scan_list)
 
-    _ui_log("I", f"simulated scan of {job.source_name} started")
+    _ui_log("I", f"virtual scan of {job.source_name} started")
     try:
         scan_id = await asyncio.to_thread(run_simulation, job, upload, opts, created)
         job.status, job.stage, job.phase = "done", "done", "done"
-        _ui_log("I", f"simulated scan {scan_id} done ({job.total} frames, mesh written)")
+        _ui_log("I", f"virtual scan {scan_id} done ({job.total} frames, mesh written)")
     except Exception as exc:  # noqa: BLE001 — the job reports every failure
         job.status, job.stage, job.phase = "failed", "failed", "failed"
         job.current = None
@@ -710,7 +735,7 @@ async def run_job(job: SimJob, upload: Path, opts: SimOptions) -> None:
             log.exception("simulated scan %s failed", job.job_id)
         if job.scan_id:
             await asyncio.to_thread(_mark_failed, job.scan_id, job.error)
-        _ui_log("E", f"simulated scan of {job.source_name} failed: {job.error}")
+        _ui_log("E", f"virtual scan of {job.source_name} failed: {job.error}")
     finally:
         job.finished = _now()
         try:

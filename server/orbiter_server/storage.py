@@ -451,10 +451,13 @@ def build_scan_archive(scan_id: str) -> bytes:
                 zf.write(meta, arcname=f"photos/{stem}.meta.json")
             except FileNotFoundError:
                 pass
-        # A simulated scan's own outputs (SIMULATED_mesh.*, the report, the
-        # README that says what it is, the uploaded source model).
-        sim_dir = _scan_dir(scan_id) / "simulated"
-        if manifest.simulation is not None and sim_dir.is_dir():
+        # A virtual scan's own outputs (VIRTUAL_mesh.*, the report, the
+        # README that says what it is, the uploaded source model). Scans
+        # made before the rename keep them under "simulated/".
+        for sub in ("virtual", "simulated"):
+            sim_dir = _scan_dir(scan_id) / sub
+            if manifest.simulation is None or not sim_dir.is_dir():
+                continue
             for p in sorted(sim_dir.rglob("*")):
                 if p.is_file():
                     zf.write(p, arcname=str(p.relative_to(_scan_dir(scan_id))))

@@ -293,10 +293,10 @@ def convert(priors_path: Path, out_dir: Path, database_path: Path | None = None)
     images = priors.get("images")
     if not isinstance(images, list) or not images:
         _die("'images' missing or empty")
-    if priors.get("simulated"):
+    if priors.get("virtual") or priors.get("simulated"):
         # sim_scan: rendered from CAD. It runs, but it proves nothing about
         # the rig, and its output must not be mistaken for a real scan's.
-        print("[sfm_priors_to_colmap] WARNING: SIMULATED SCAN - these photos were "
+        print("[sfm_priors_to_colmap] WARNING: VIRTUAL SCAN - these photos were "
               "rendered from a CAD model and the poses are exact by construction; "
               "this reconstruction is not a real scan.", file=sys.stderr)
     # A shot taken while the rig was offline carries a pose that is not an

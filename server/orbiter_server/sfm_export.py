@@ -344,7 +344,7 @@ def build_sfm_priors(scan_id: str) -> dict:
             "tx": tx, "ty": ty, "tz": tz,
         }
         if cap.simulated:
-            entry["simulated"] = True
+            entry["virtual"] = True
         if cap.rig_online is False:
             # Not an encoder pose (the rig was offline at the shot): flagged so
             # a consumer can drop it as a prior and let SfM solve it instead.
@@ -362,9 +362,9 @@ def build_sfm_priors(scan_id: str) -> dict:
     if manifest.simulation is not None:
         # Rendered from CAD (sim_scan): the poses are exact by construction
         # and the photos are not photographs. Say so where COLMAP reads it.
-        payload["simulated"] = True
-        payload["simulation_warning"] = (
-            "SIMULATED SCAN - rendered from a CAD model, not a real capture")
+        payload["virtual"] = True
+        payload["virtual_warning"] = (
+            "VIRTUAL SCAN - rendered from a CAD model, not a real capture")
     turntable = build_turntable_info()
     if turntable is not None:
         payload["turntable"] = turntable

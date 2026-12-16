@@ -113,9 +113,9 @@ def test_upload_runs_a_labelled_simulated_scan(env):
 
     manifest = client.get(f"/scans/{sid}").json()
     sim = manifest["simulation"]
-    assert sim["simulated"] is True and sim["status"] == "done"
-    assert "simulated" in manifest["tags"]
-    assert "SIMULATED" in manifest["notes"]
+    assert sim["virtual"] is True and sim["status"] == "done"
+    assert "virtual" in manifest["tags"]
+    assert "VIRTUAL SCAN" in manifest["notes"]
     assert len(manifest["captures"]) == 12        # 6 + 6 points on this plan
     assert all(c["simulated"] is True for c in manifest["captures"])
     assert all(c["rig_online"] is None for c in manifest["captures"])
@@ -124,31 +124,31 @@ def test_upload_runs_a_labelled_simulated_scan(env):
     full = client.get(manifest["captures"][0]["full_url"])
     assert full.status_code == 200
     exif = Image.open(io.BytesIO(full.content)).getexif()
-    assert "SIMULATED" in exif.get(0x010E, "")
+    assert "VIRTUAL SCAN" in exif.get(0x010E, "")
 
     # SfM priors: flagged, and in the renderer's own intrinsics.
     priors = json.loads((settings.scans_dir / sid / "sfm_priors.json").read_text())
-    assert priors["simulated"] is True
+    assert priors["virtual"] is True
     assert priors["camera_intrinsics"] == sim_scan.SIM_INTRINSICS.as_dict()
-    assert all(img["simulated"] for img in priors["images"])
+    assert all(img["virtual"] for img in priors["images"])
     assert priors == build_sfm_priors(sid)
     assert len(list((settings.scans_dir / sid / "photos").glob("*.jpg"))) == 12
 
-    # The mesh: served, named SIMULATED, roughly the size of the part.
+    # The mesh: served, named VIRTUAL, roughly the size of the part.
     glb = client.get(f"/scans/{sid}/simulated/mesh.glb")
     assert glb.status_code == 200 and glb.content[:4] == b"glTF"
-    ply = settings.scans_dir / sid / "simulated" / "SIMULATED_mesh.ply"
+    ply = settings.scans_dir / sid / "virtual" / "VIRTUAL_mesh.ply"
     mesh = trimesh.load(ply)
     ext = np.ptp(mesh.vertices, axis=0)
     assert np.allclose(ext[:2], 50, atol=3) and abs(ext[2] - 30) < 3
-    assert "NOT A REAL CAPTURE" in (settings.scans_dir / sid / "simulated" /
-                                    "README_SIMULATED.txt").read_text()
+    assert "NOT A REAL CAPTURE" in (settings.scans_dir / sid / "virtual" /
+                                    "README_VIRTUAL.txt").read_text()
     assert client.get(f"/scans/{sid}/simulated/report.json").json()["status"] == "done"
 
     # The archive carries the simulated outputs too.
     names = zipfile.ZipFile(io.BytesIO(client.get(f"/scans/{sid}/download").content)).namelist()
-    assert "simulated/SIMULATED_mesh.glb" in names
-    assert "simulated/README_SIMULATED.txt" in names
+    assert "virtual/VIRTUAL_mesh.glb" in names
+    assert "virtual/README_VIRTUAL.txt" in names
 
 
 def test_upload_refusals(env):
@@ -193,15 +193,15 @@ def test_guided_board_phase_measures_the_model(env):
     scan_id = job["scan_id"]
     manifest = client.get(f"/scans/{scan_id}").json()
     sim = manifest["simulation"]
-    assert sim["simulated"] is True and sim["guided"] is True
+    assert sim["virtual"] is True and sim["guided"] is True
     assert sim["board"]["located"] == board["located"]
-    view = client.get(f"/scans/{scan_id}/simulated/board/SIMULATED_board_00.jpg")
+    view = client.get(f"/scans/{scan_id}/simulated/board/VIRTUAL_board_00.jpg")
     assert view.status_code == 200
     exif = Image.open(io.BytesIO(view.content)).getexif()
-    assert "SIMULATED" in exif.get(0x010E, "")
+    assert "VIRTUAL SCAN" in exif.get(0x010E, "")
     assert client.get(f"/scans/{scan_id}/simulated/board/../../manifest.json").status_code == 404
     readme = client.get(f"/scans/{scan_id}/simulated/README.txt").text
-    assert "SIMULATED SCAN" in readme
+    assert "VIRTUAL SCAN" in readme
 
 
 def test_guided_run_is_paced_and_can_be_stopped(env):
@@ -227,7 +227,7 @@ def test_guided_run_is_paced_and_can_be_stopped(env):
     job = _wait(client, started["job_id"], timeout=30)
     assert job["status"] == "failed" and "stopped" in job["error"]
     sim = client.get(f"/scans/{job['scan_id']}").json()["simulation"]
-    assert sim["status"] == "failed" and sim["simulated"] is True
+    assert sim["status"] == "failed" and sim["virtual"] is True
 
 
 def test_guided_rejects_a_silly_pace(env):
@@ -236,3 +236,22 @@ def test_guided_rejects_a_silly_pace(env):
                  files={"file": ("box.stl", _stl_bytes(box), "model/stl")},
                  data={"guided": "true", "pace_s": "99999"})
     assert r.status_code == 422
+
+
+def test_scans_from_before_the_rename_still_serve(env, tmp_path):
+    """A scan saved under simulated/SIMULATED_* (before "virtual") still serves."""
+    import storage
+    from models import CreateScanReq, EncoderZero, Geometry
+
+    created = storage.create_scan(CreateScanReq(
+        geometry=Geometry(arm_radius_mm=0, camera_offset_mm=0, base_height_mm=0),
+        encoder_zero=EncoderZero(az_zero_raw_deg=0, el_zero_raw_deg=0)))
+    storage.write_manifest(created.model_copy(update={"simulation": {"simulated": True}}))
+    old = settings.scans_dir / created.scan_id / "simulated"
+    (old / "board").mkdir(parents=True)
+    (old / "README_SIMULATED.txt").write_text("SIMULATED SCAN - NOT A REAL CAPTURE")
+    (old / "board" / "SIMULATED_board_00.jpg").write_bytes(b"\xff\xd8")
+    r = env.get(f"/scans/{created.scan_id}/simulated/README.txt")
+    assert r.status_code == 200 and "NOT A REAL CAPTURE" in r.text
+    assert env.get(f"/scans/{created.scan_id}/simulated/board/SIMULATED_board_00.jpg"
+                   ).status_code == 200
