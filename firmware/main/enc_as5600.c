@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rom/ets_sys.h"
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "as5600";
@@ -29,7 +30,7 @@ static const char *TAG = "as5600";
 #define AS5600_REG_MAGNITUDE  0x1B  /* 2 bytes, mask 0x0FFF                    */
 
 #define AS5600_I2C_ADDR       0x36  /* fixed 7-bit address                     */
-#define AS5600_I2C_HZ         400000
+#define AS5600_I2C_HZ         100000  /* slow edges on long sensor cables with the modules' weak pull-ups */
 #define AS5600_I2C_TIMEOUT_MS 30
 #define AS5600_RETRIES        3
 #define AS5600_RETRY_GAP_US   200
@@ -140,6 +141,48 @@ esp_err_t as5600_init(as5600_t *s, int sda_gpio, int scl_gpio)
 #endif
     );
     return ESP_OK;
+}
+
+void as5600_deinit(as5600_t *s)
+{
+    if (!s) return;
+    if (s->dev) { i2c_master_bus_rm_device(s->dev); s->dev = NULL; }
+    if (s->bus) { i2c_del_master_bus(s->bus);       s->bus = NULL; }
+}
+
+bool as5600_present(as5600_t *s)
+{
+    return s && s->bus &&
+           i2c_master_probe(s->bus, AS5600_I2C_ADDR, AS5600_I2C_TIMEOUT_MS) == ESP_OK;
+}
+
+int as5600_scan_bus(int sda_gpio, int scl_gpio, char *out, size_t len)
+{
+    if (out && len) out[0] = '\0';
+    i2c_master_bus_config_t bus_cfg = {
+        .clk_source                   = I2C_CLK_SRC_DEFAULT,
+        .i2c_port                     = -1,
+        .sda_io_num                   = sda_gpio,
+        .scl_io_num                   = scl_gpio,
+        .glitch_ignore_cnt            = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus = NULL;
+    if (i2c_new_master_bus(&bus_cfg, &bus) != ESP_OK) return -1;
+
+    int found = 0;
+    size_t used = 0;
+    for (uint16_t addr = 0x08; addr <= 0x77; addr++) {
+        if (i2c_master_probe(bus, addr, AS5600_I2C_TIMEOUT_MS) != ESP_OK) continue;
+        found++;
+        if (out && used < len) {
+            int n = snprintf(out + used, len - used, "%s0x%02X", found > 1 ? " " : "", addr);
+            if (n > 0) used += (size_t)n;
+        }
+    }
+    i2c_del_master_bus(bus);
+    if (!found && out && len) snprintf(out, len, "none");
+    return found;
 }
 
 /* Read N bytes from sequential registers starting at `reg`. */

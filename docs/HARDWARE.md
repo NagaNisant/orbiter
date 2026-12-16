@@ -82,7 +82,7 @@ The AS5600's I2C address is fixed at 0x36, so each sensor sits on its own
 I2C bus. The pins are the same on both stepper wirings. Both sensors are
 12-bit (4096 counts per turn, 0.088° per count).
 
-**AZ — AS5600 (I2C @ 400 kHz, address 0x36 fixed)**
+**AZ — AS5600 (I2C @ 100 kHz, address 0x36 fixed)**
 
 | Signal | GPIO | Notes |
 |--------|------|-------|
@@ -90,7 +90,7 @@ I2C bus. The pins are the same on both stepper wirings. Both sensors are
 | SCL | 23 | 4.7 kΩ pull-up to 3.3 V. |
 | DIR | GND | On the sensor board, not an ESP32 pin. Strap it to GND — a floating DIR makes the angle jump. |
 
-**EL — AS5600 (I2C @ 400 kHz, address 0x36 fixed, second bus)**
+**EL — AS5600 (I2C @ 100 kHz, address 0x36 fixed, second bus)**
 
 | Signal | GPIO | Notes |
 |--------|------|-------|

@@ -13,10 +13,12 @@
  * Both axes are 12-bit (0..4095); for canonical angles use encoder_read_angle.
  */
 
+#include "sdkconfig.h"
 #include "encoder.h"
 #include "enc_as5600.h"
 #include "log_bus.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <stdbool.h>
@@ -25,7 +27,7 @@ static const char *TAG = "encoder";
 
 /* ── Pin definitions (same on the wired bench and Orbiter-Simple) ───────── */
 #define PIN_AZ_SDA  22
-#define PIN_AZ_SCL  23
+#define PIN_AZ_SCL  CONFIG_ORBITER_AZ_SCL_GPIO   /* 23 unless moved in menuconfig */
 #define PIN_EL_SDA  4
 #define PIN_EL_SCL  16
 
@@ -62,6 +64,67 @@ static inline void enc_io_unlock(void)
     if (s_io_mtx) xSemaphoreGive(s_io_mtx);
 }
 
+/*
+ * Back-off for a sensor that does not answer.
+ *
+ * A missing or miswired AS5600 costs up to 3 retries x 30 ms per register
+ * read, and a filtered angle is 3 reads, so every poll of a dead axis held
+ * the bus lock for about a quarter of a second, stalling the other axis and
+ * the HTTP handlers, and flooded the UART with the I2C driver's timeout
+ * messages. After ENC_OFFLINE_AFTER failed calls in a row the axis goes
+ * offline: reads return ESP_ERR_INVALID_STATE at once, and the bus is probed
+ * again only every ENC_PROBE_PERIOD_US, so a sensor plugged in (with the
+ * power off, as always) comes back without a reboot.
+ */
+#define ENC_OFFLINE_AFTER    3
+#define ENC_PROBE_PERIOD_US  (2 * 1000 * 1000)
+
+typedef struct {
+    int     fails;        /* consecutive failed calls                 */
+    bool    offline;
+    int64_t next_probe_us;
+} enc_health_t;
+
+static enc_health_t s_health[2];
+
+static const char *axis_name(enc_axis_t axis)
+{
+    return axis == ENC_AZ ? "AZ" : "EL";
+}
+
+/* Caller holds s_io_mtx. True if this call may use the bus. */
+static bool enc_bus_open(enc_axis_t axis)
+{
+    enc_health_t *h = &s_health[axis];
+    if (!h->offline) return true;
+    int64_t now = esp_timer_get_time();
+    if (now < h->next_probe_us) return false;
+    h->next_probe_us = now + ENC_PROBE_PERIOD_US;
+    return true;   /* one probe */
+}
+
+/* Caller holds s_io_mtx. Records the outcome of a bus call; returns err. */
+static esp_err_t enc_note(enc_axis_t axis, esp_err_t err)
+{
+    enc_health_t *h = &s_health[axis];
+    if (err == ESP_OK) {
+        if (h->offline) {
+            LOGX_EMIT_I(TAG, "%s sensor answering again", axis_name(axis));
+        }
+        h->fails = 0;
+        h->offline = false;
+        return err;
+    }
+    if (!h->offline && ++h->fails >= ENC_OFFLINE_AFTER) {
+        h->offline = true;
+        h->next_probe_us = esp_timer_get_time() + ENC_PROBE_PERIOD_US;
+        LOGX_EMIT_W(TAG, "%s sensor not answering (%s); retrying every %d s",
+                    axis_name(axis), esp_err_to_name(err),
+                    (int)(ENC_PROBE_PERIOD_US / 1000000));
+    }
+    return err;
+}
+
 static as5600_t *enc_for(enc_axis_t axis)
 {
     return (axis == ENC_AZ || axis == ENC_EL) ? &s_enc[axis] : NULL;
@@ -90,6 +153,38 @@ esp_err_t encoder_init(void)
     esp_err_t ret_el = as5600_init(&s_enc[ENC_EL], PIN_EL_SDA, PIN_EL_SCL);
     if (ret_el != ESP_OK) {
         ESP_LOGE(TAG, "EL AS5600 init failed: %s", esp_err_to_name(ret_el));
+    }
+
+    /* The I2C driver logs every timeout and, in ESP-IDF v6.0.3, a false
+     * "GPIO n is not usable" on each bus clear. enc_note() reports a dead
+     * sensor once instead, so keep the driver quiet after its pins are set. */
+    esp_log_level_set("i2c.common", ESP_LOG_ERROR);
+    esp_log_level_set("i2c.master", ESP_LOG_NONE);
+
+    /* A sensor that does not ACK 0x36: say what is on its bus. Scan with
+     * the pins as wired and swapped, so a crossed SDA/SCL or a different
+     * address (the AS5600L answers at 0x40) shows up without a meter. */
+    const int pins[2][2] = { { PIN_AZ_SDA, PIN_AZ_SCL }, { PIN_EL_SDA, PIN_EL_SCL } };
+    for (int a = ENC_AZ; a <= ENC_EL; a++) {
+        if (!s_enc[a].dev || s_enc[a].idle_sda == 0 || s_enc[a].idle_scl == 0) continue;
+        if (as5600_present(&s_enc[a])) continue;
+        as5600_deinit(&s_enc[a]);
+        char as_wired[64], swapped[64];
+        as5600_scan_bus(pins[a][0], pins[a][1], as_wired, sizeof(as_wired));
+        as5600_scan_bus(pins[a][1], pins[a][0], swapped,  sizeof(swapped));
+        LOGX_EMIT_W(TAG, "%s sensor: no reply at 0x36. Bus scan as wired "
+                         "(SDA=%d SCL=%d): %s | swapped (SDA=%d SCL=%d): %s",
+                    axis_name((enc_axis_t)a), pins[a][0], pins[a][1], as_wired,
+                    pins[a][1], pins[a][0], swapped);
+        as5600_init(&s_enc[a], pins[a][0], pins[a][1]);
+    }
+
+    /* A bus line held LOW at boot cannot work: start that axis offline. */
+    for (int a = ENC_AZ; a <= ENC_EL; a++) {
+        if (s_enc[a].idle_sda == 0 || s_enc[a].idle_scl == 0 || !s_enc[a].dev) {
+            s_health[a].offline = true;
+            s_health[a].next_probe_us = esp_timer_get_time() + ENC_PROBE_PERIOD_US;
+        }
     }
 
     ESP_LOGI(TAG, "init — AS5600(AZ) SDA=%d SCL=%d | AS5600(EL) SDA=%d SCL=%d",
@@ -172,7 +267,9 @@ esp_err_t encoder_read_raw(enc_axis_t axis, uint16_t *out_raw)
     as5600_t *s = enc_for(axis);
     if (!out_raw || !s) return ESP_ERR_INVALID_ARG;
     enc_io_lock();
-    esp_err_t ret = as5600_read_angle_raw12(s, out_raw);
+    esp_err_t ret = enc_bus_open(axis)
+        ? enc_note(axis, as5600_read_angle_raw12(s, out_raw))
+        : ESP_ERR_INVALID_STATE;
     enc_io_unlock();
     return ret;
 }
@@ -190,7 +287,9 @@ esp_err_t encoder_read_errors(enc_axis_t axis, uint8_t *out_flags)
      */
     uint8_t st = 0;
     enc_io_lock();
-    esp_err_t ret = as5600_read_status(s, &st, NULL, NULL);
+    esp_err_t ret = enc_bus_open(axis)
+        ? enc_note(axis, as5600_read_status(s, &st, NULL, NULL))
+        : ESP_ERR_INVALID_STATE;
     enc_io_unlock();
     if (ret == ESP_OK) {
         *out_flags = (uint8_t)((!(st & 0x20) ? 0x01 : 0x00) |
@@ -204,7 +303,9 @@ esp_err_t encoder_read_diag(enc_axis_t axis)
 {
     if (!enc_for(axis)) return ESP_ERR_INVALID_ARG;
     enc_io_lock();
-    esp_err_t ret = as5600_log_diag(axis);
+    esp_err_t ret = enc_bus_open(axis)
+        ? enc_note(axis, as5600_log_diag(axis))
+        : ESP_ERR_INVALID_STATE;
     enc_io_unlock();
     return ret;
 }
@@ -224,7 +325,9 @@ esp_err_t encoder_read_magnet(enc_axis_t axis, enc_magnet_t *out)
     uint8_t  st = 0, agc = 0;
     uint16_t mag = 0;
     enc_io_lock();
-    esp_err_t ret = as5600_read_status(s, &st, &agc, &mag);
+    esp_err_t ret = enc_bus_open(axis)
+        ? enc_note(axis, as5600_read_status(s, &st, &agc, &mag))
+        : ESP_ERR_INVALID_STATE;
     enc_io_unlock();
     if (ret != ESP_OK) return ret;
     /* Per AS5600 datasheet v1-06 p.21: MD=bit5, ML=bit4, MH=bit3. */
@@ -241,7 +344,9 @@ esp_err_t encoder_read_angle(enc_axis_t axis, float *out_deg)
     as5600_t *s = enc_for(axis);
     if (!out_deg || !s) return ESP_ERR_INVALID_ARG;
     enc_io_lock();
-    esp_err_t ret = as5600_read_angle_filtered(s, out_deg);
+    esp_err_t ret = enc_bus_open(axis)
+        ? enc_note(axis, as5600_read_angle_filtered(s, out_deg))
+        : ESP_ERR_INVALID_STATE;
     enc_io_unlock();
     return ret;
 }
