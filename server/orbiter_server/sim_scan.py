@@ -99,6 +99,10 @@ BOARD_DIR = "board"
 MESH_PLY = "VIRTUAL_mesh.ply"
 MESH_GLB = "VIRTUAL_mesh.glb"
 REPORT = "VIRTUAL_report.json"
+#: The mesh so far, rewritten every few shots of a guided run.
+PROGRESS_GLB = "VIRTUAL_progress.glb"
+#: Seconds between progress meshes (each costs a marching-cubes pass).
+PROGRESS_EVERY_S = 6.0
 README = "README_VIRTUAL.txt"
 #: The same files in scans made before the rename.
 LEGACY_NAMES = {MESH_PLY: "SIMULATED_mesh.ply", MESH_GLB: "SIMULATED_mesh.glb",
@@ -168,6 +172,9 @@ class SimJob:
     current: dict[str, Any] | None = None
     #: URL (under the API) of the newest rendered frame.
     latest_frame: str | None = None
+    #: URL (under the API) of the mesh built so far, guided runs only; it
+    #: changes (``?v=N``) each time a newer one is written.
+    preview_mesh: str | None = None
     #: Seconds left on the pace (guided runs only).
     eta_s: float | None = None
     pace_s: float | None = None
@@ -538,6 +545,27 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     rings = _rings(path)
     w_board, w_scan = ((_W_BOARD, _W_SCAN) if opts.board else (0.0, 0.95))
 
+    preview = {"n": 0, "at": 0.0}
+
+    def update_preview(force: bool = False) -> None:
+        """Guided runs: write the mesh fused so far, so the model can be
+        watched growing shot by shot."""
+        if not opts.board:
+            return
+        now = time.monotonic()
+        if not force and now - preview["at"] < PROGRESS_EVERY_S:
+            return
+        preview["at"] = now
+        try:
+            sim_recon.export_glb(volume.mesh(), sim_dir / PROGRESS_GLB)
+        except sim_recon.ReconError:
+            return          # nothing of the model seen yet
+        except Exception:  # noqa: BLE001 — a preview must never stop the scan
+            log.warning("progress mesh failed", exc_info=True)
+            return
+        preview["n"] += 1
+        job.preview_mesh = f"/scans/{scan_id}/simulated/progress.glb?v={preview['n']}"
+
     def pose_of(point: ScanPathPoint):
         pose = camera_pose_at(point.az_deg, point.el_deg, geom)
         quat = (_level_camera_quat(pose.camera_xyz_mm, target) if opts.aim
@@ -620,6 +648,9 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
         volume.integrate(depth, frame.depth_any, frame.rgb, R, t, k)
         job.done += 1
         job.latest_frame = f"/captures/{cap_id}/full"
+        # Only the scan shots build the model, so it grows ring by ring
+        # from the first shot of the scan proper.
+        update_preview(force=i == 0)
         if job.done % 8 == 0 or job.done == job.total:
             manifest = manifest.model_copy(update={"captures": list(captures)})
             storage.write_manifest(manifest)
@@ -643,6 +674,9 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     t_mesh = time.monotonic()
     mesh = volume.mesh()
     sim_recon.export_mesh(mesh, sim_dir / MESH_PLY, sim_dir / MESH_GLB)
+    if opts.board:
+        (sim_dir / PROGRESS_GLB).unlink(missing_ok=True)
+        job.preview_mesh = f"/scans/{scan_id}/simulated/mesh.glb"
     recon = {
         "method": ("VIRTUAL: the renderer's depth maps, degraded like MVS depth "
                    f"({sim_recon.DEPTH_NOISE_FRAC:.1%} noise, samples beyond "

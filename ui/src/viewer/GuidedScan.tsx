@@ -120,11 +120,6 @@ function runPrompt(
   };
 }
 
-function mmss(s: number): string {
-  const t = Math.max(0, Math.round(s));
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-}
-
 function useStreamStatus(): StreamStatus | null {
   const [status, setStatus] = useState<StreamStatus | null>(null);
   useEffect(() => {
@@ -164,7 +159,6 @@ export function GuidedScan({
   const [job, setJob] = useState<SimJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [executed, setExecuted] = useState(false);
-  const [showRender, setShowRender] = useState(false);
   const prevCur = useRef<SimJob['current']>(null);
   const [prompt, setPrompt] = useState<{ title: string; detail: string } | null>(null);
 
@@ -236,23 +230,51 @@ export function GuidedScan({
     return () => window.removeEventListener('keydown', onKey);
   }, [setupDone, step, steps]);
 
-  // Where to look at the mesh from: the scan's own preview framing.
+  // Where to look at the model from: the scan's own preview framing, known
+  // once the server has created the scan.
   const [view, setView] = useState<{ target?: [number, number, number]; camera?: [number, number, number] } | null>(null);
   useEffect(() => {
-    if (!done || !job?.scan_id) return;
+    if (!job?.scan_id || view) return;
     getJson<{ simulation?: { preview?: typeof view } | null }>(`/scans/${job.scan_id}`)
       .then((m) => setView(m.simulation?.preview ?? null))
       .catch(() => undefined);
-  }, [done, job?.scan_id]);
+  }, [job?.scan_id, job?.preview_mesh, view]);
 
-  const meshNodes = useMemo(
-    () => (job?.scan_id ? [meshNode(`${API_BASE}/scans/${job.scan_id}/simulated/mesh.glb`)] : []),
-    [job?.scan_id],
+  // The model as fused so far (a new URL each time the server rewrites it),
+  // then the final mesh.
+  const modelUrl = job?.preview_mesh ? `${API_BASE}${job.preview_mesh}` : null;
+  const modelNodes = useMemo(
+    () => (modelUrl ? [{ ...meshNode(modelUrl), id: `sim-mesh-${modelUrl}` }] : []),
+    [modelUrl],
   );
 
   const board = job?.board;
   const latest = job?.latest_frame ? `${API_BASE}${job.latest_frame}` : null;
-  const showFeed = live && !showRender;
+
+  // A camera on this computer (a USB webcam, or the phone as a webcam), for
+  // when the phone's stream is not reachable through the server.
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [local, setLocal] = useState<MediaStream | null>(null);
+  const [localErr, setLocalErr] = useState<string | null>(null);
+  const useLocalCamera = () => {
+    setLocalErr(null);
+    navigator.mediaDevices
+      ?.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then(setLocal)
+      .catch((e) => setLocalErr(e instanceof Error ? e.message : String(e)));
+  };
+  useEffect(() => {
+    if (videoRef.current && local) videoRef.current.srcObject = local;
+  }, [local, live]);
+  useEffect(() => () => local?.getTracks().forEach((t) => t.stop()), [local]);
+
+  const feed: 'phone' | 'local' | 'render' | 'none' = live
+    ? 'phone'
+    : local
+      ? 'local'
+      : latest
+        ? 'render'
+        : 'none';
 
   // A portal, so no transformed or filtered ancestor can trap `fixed`.
   return createPortal(
@@ -267,61 +289,88 @@ export function GuidedScan({
       </div>
 
       <div className="flex min-h-0 flex-1 gap-5 p-5">
-        {/* ── the big window: live feed, or the mesh after Execute ── */}
+        {/* ── the big window: live camera beside the model as it builds up;
+               after Execute, the finished mesh across the whole width ── */}
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3">
-          <div className="relative flex aspect-video w-full max-w-[1200px] items-center justify-center overflow-hidden rounded-xl border-2 border-zinc-700 bg-black shadow-2xl">
-            {executed && job?.scan_id ? (
-              <div className="h-full w-full">
-                <LibraryScene
-                  key={job.scan_id}
-                  nodes={meshNodes}
-                  target={view?.target ?? [0, 0, 20]}
-                  cameraPosition={view?.camera ?? [160, -160, 130]}
-                />
-              </div>
-            ) : showFeed ? (
-              <StreamView turns={turns} variant="full" aspect={16 / 9} />
-            ) : latest ? (
-              <img src={latest} alt="virtual render" className="h-full w-full object-contain" />
-            ) : (
-              <div className="px-8 text-center text-[14px] text-inkmute">
-                {status?.connected === false || !live
-                  ? 'Waiting for the phone camera… The live feed appears here once the stream is up.'
-                  : 'Connecting…'}
+          <div className="flex w-full max-w-[1500px] gap-3">
+            {!executed && (
+              <div className="relative flex aspect-[4/3] min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border-2 border-zinc-700 bg-black shadow-2xl">
+                {feed === 'phone' ? (
+                  <StreamView turns={turns} variant="full" aspect={16 / 9} />
+                ) : feed === 'local' ? (
+                  <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-contain" />
+                ) : feed === 'render' ? (
+                  <img src={latest!} alt="virtual render" className="h-full w-full object-contain" />
+                ) : null}
+
+                {feed !== 'phone' && feed !== 'local' && (
+                  <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 bg-black/75 px-6 py-4 text-center">
+                    <span className="text-[13px] text-zinc-200">
+                      The phone camera is not connected
+                      {status?.last_error ? ` (${status.last_error})` : ''}.
+                    </span>
+                    <span className="text-[12px] text-inkmute">
+                      Set its address under Scanner, or use a camera plugged into this computer.
+                    </span>
+                    <Button size="sm" variant="secondary" onClick={useLocalCamera}>
+                      Use this computer's camera
+                    </Button>
+                    {localErr && <span className="text-[12px] text-red-300">✕ {localErr}</span>}
+                  </div>
+                )}
+
+                <div className="absolute left-3 top-3 flex items-center gap-2">
+                  {feed === 'phone' || feed === 'local' ? (
+                    <span className="flex items-center gap-1.5 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
+                      <span className="h-2 w-2 rounded-full bg-red-500 shadow-[0_0_6px] shadow-red-500" />
+                      Live camera
+                    </span>
+                  ) : feed === 'render' ? (
+                    <>
+                      <span className="rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
+                        Virtual render
+                      </span>
+                      <SimBadge className="bg-fuchsia-950/85" />
+                    </>
+                  ) : null}
+                </div>
               </div>
             )}
 
-            {/* corner labels */}
-            <div className="absolute left-3 top-3 flex items-center gap-2">
-              {executed ? (
+            <div
+              className={cn(
+                'relative flex min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl border-2 border-zinc-700 bg-[#050b18] shadow-2xl',
+                executed ? 'aspect-video max-h-[72vh]' : 'aspect-[4/3]',
+              )}
+            >
+              {modelUrl && view ? (
+                <div className="h-full w-full">
+                  <LibraryScene
+                    key={`${job?.scan_id}-${executed}`}
+                    nodes={modelNodes}
+                    target={view.target ?? [0, 0, 20]}
+                    cameraPosition={view.camera ?? [160, -160, 130]}
+                  />
+                </div>
+              ) : (
+                <div className="px-8 text-center text-[14px] text-inkmute">
+                  {job && (job.phase === 'board' || job.phase === 'queued')
+                    ? 'Measuring the model on the board. It builds up here once scanning starts.'
+                    : 'The model builds up here as you scan.'}
+                </div>
+              )}
+              <div className="absolute left-3 top-3 flex items-center gap-2">
                 <span className="rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
-                  Generated mesh
+                  {executed ? 'Generated mesh' : done ? 'Model · complete' : 'Model · building'}
                 </span>
-              ) : showFeed ? (
-                <span className="flex items-center gap-1.5 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
-                  <span className="h-2 w-2 rounded-full bg-red-500 shadow-[0_0_6px] shadow-red-500" />
-                  Live camera
-                </span>
-              ) : latest ? (
-                <span className="rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
-                  {live ? 'Virtual render' : 'Camera offline · virtual render'}
-                </span>
-              ) : null}
-              {(executed || !showFeed) && <SimBadge className="bg-fuchsia-950/85" />}
+                <SimBadge className="bg-fuchsia-950/85" />
+              </div>
             </div>
-            {running && latest && live && (
-              <button
-                onClick={() => setShowRender((v) => !v)}
-                className="absolute right-3 top-3 rounded bg-black/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:text-white"
-              >
-                {showRender ? 'show live camera' : 'show virtual render'}
-              </button>
-            )}
           </div>
 
           {/* progress */}
           {job && (
-            <div className="w-full max-w-[1200px]">
+            <div className="w-full max-w-[1500px]">
               <div className="mb-1.5 flex items-baseline gap-3">
                 <span className="font-mono text-[34px] font-bold leading-none text-ink">
                   {Math.floor(pct)}%
@@ -331,10 +380,6 @@ export function GuidedScan({
                     ? 'scanned. Ready to execute.'
                     : `scanned · ${Math.ceil(100 - pct)}% left`}
                 </span>
-                <span className="flex-1" />
-                {running && job.eta_s != null && (
-                  <span className="font-mono text-[13px] text-inkmute">about {mmss(job.eta_s)} to go</span>
-                )}
               </div>
               <div className="h-3 overflow-hidden rounded-full bg-zinc-800">
                 <div

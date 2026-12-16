@@ -65,6 +65,8 @@ export interface SimJob {
     rings: number;
   } | null;
   latest_frame?: string | null;
+  /** The mesh fused so far (guided runs), then the final mesh. */
+  preview_mesh?: string | null;
   eta_s?: number | null;
   board?: {
     views_done: number;

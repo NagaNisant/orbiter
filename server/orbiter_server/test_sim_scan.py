@@ -179,6 +179,8 @@ def test_guided_board_phase_measures_the_model(env):
     job = _wait(client, _box_upload(client, guided="true", pace_s="0")["job_id"])
     assert job["status"] == "done", job
     assert job["progress"] == 100.0
+    assert job["preview_mesh"].endswith("/simulated/mesh.glb")
+    assert client.get(job["preview_mesh"]).content[:4] == b"glTF"
     board = job["board"]
     assert board["views_done"] == board["views"] == sim_scan.BOARD_VIEWS
     # Real ChArUco detection finds the rendered board in (nearly) every view,
@@ -221,6 +223,9 @@ def test_guided_run_is_paced_and_can_be_stopped(env):
     assert 0 < job["progress"] <= 100 * sim_scan._W_BOARD * 2 / sim_scan.BOARD_VIEWS
     assert job["eta_s"] > 500
     assert job["latest_frame"].endswith(".jpg")
+    # The board views measure the model; the model itself builds up from
+    # the scan shots, so there is nothing to show yet.
+    assert job["preview_mesh"] is None
 
     r = client.post(f"/scans/simulate/jobs/{started['job_id']}/cancel")
     assert r.status_code == 200

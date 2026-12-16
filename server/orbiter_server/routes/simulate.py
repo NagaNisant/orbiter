@@ -24,6 +24,7 @@ _FILES = {
     "mesh.glb": (sim_scan.MESH_GLB, "model/gltf-binary"),
     "mesh.ply": (sim_scan.MESH_PLY, "application/octet-stream"),
     "report.json": (sim_scan.REPORT, "application/json"),
+    "progress.glb": (sim_scan.PROGRESS_GLB, "model/gltf-binary"),
     "README.txt": (sim_scan.README, "text/plain"),
 }
 

@@ -156,8 +156,11 @@ the scanner while the motors and encoders are not working:
    gets a slot, and the prompt says where to move the rig for it ("rotate the
    platform +20° to 40°", "tilt the camera arm up to 30°"). The percentage
    only reaches a frame's mark once that frame has been rendered and
-   processed. The live phone feed fills the big window in the middle; with no
-   phone it shows the newest render, labelled virtual.
+   processed. The live phone feed is on the left. If the phone's stream is
+   down, **Use this computer's camera** shows a local camera instead;
+   otherwise you see the newest render, labelled virtual. The model builds up
+   on the right as the scan shots are fused: every few seconds the server
+   writes the mesh so far (`virtual/VIRTUAL_progress.glb`).
 4. At 100 % **Execute** shows the generated mesh. **Stop** cancels the run
    (`POST /scans/simulate/jobs/{id}/cancel`); the scan stays, marked failed.
 
