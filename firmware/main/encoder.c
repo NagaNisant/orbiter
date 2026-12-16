@@ -13,6 +13,7 @@
  * Both axes are 12-bit (0..4095); for canonical angles use encoder_read_angle.
  */
 
+#include "sdkconfig.h"
 #include "encoder.h"
 #include "enc_as5600.h"
 #include "log_bus.h"
@@ -26,7 +27,7 @@ static const char *TAG = "encoder";
 
 /* ── Pin definitions (same on the wired bench and Orbiter-Simple) ───────── */
 #define PIN_AZ_SDA  22
-#define PIN_AZ_SCL  23
+#define PIN_AZ_SCL  CONFIG_ORBITER_AZ_SCL_GPIO   /* 23 unless moved in menuconfig */
 #define PIN_EL_SDA  4
 #define PIN_EL_SCL  16
 

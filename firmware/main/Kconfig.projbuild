@@ -22,6 +22,15 @@ menu "Orbiter Configuration"
                 DSLR remote (32/33) are driven low at boot.
     endchoice
 
+    config ORBITER_AZ_SCL_GPIO
+        int "AZ sensor SCL GPIO"
+        default 23
+        range 0 33
+        help
+            Clock line of the AZ AS5600. 23 on both boards; move it (for
+            example to 18 on the wired bench) if GPIO23 is damaged or shorted.
+            Do not pick a pin the selected Board wiring already uses.
+
     config ORBITER_WIFI_SSID
         string "WiFi SSID"
         default "your-ssid"
