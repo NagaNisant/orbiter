@@ -9,7 +9,7 @@
  *   the right bar.)
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useViewerStore } from './modelStore';
 import type { Commands } from './commands';
 import { cls } from './ui';
@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import { API_BASE, del, postJson } from './api';
+import { SimBadge, SimulateCard, SimulatedBanner } from './SimulatedScan';
 
 const LABEL = 'text-[13px] uppercase tracking-[0.14em] text-ink font-semibold';
 const SORT_SEL =
@@ -97,6 +98,7 @@ function EntityRow({
   sub,
   selected,
   suspicious,
+  simulated = false,
   onSelect,
   onDelete,
 }: {
@@ -104,6 +106,7 @@ function EntityRow({
   sub: string;
   selected: boolean;
   suspicious: boolean;
+  simulated?: boolean;
   onSelect: () => void;
   onDelete: () => void;
 }) {
@@ -135,6 +138,7 @@ function EntityRow({
         </span>
         <span className="truncate text-[12px] text-inkmute">{sub}</span>
       </button>
+      {simulated && <SimBadge />}
       <Button
         variant="ghost"
         size="icon"
@@ -156,6 +160,10 @@ interface ScanSummary {
   created: string;
   captures_count: number;
   archived?: boolean;
+  /** Rendered from a CAD model by the simulated scan — never a real capture. */
+  simulated?: boolean;
+  simulation_status?: string | null;
+  simulation_source?: string | null;
 }
 
 interface LoadedCapture {
@@ -170,6 +178,7 @@ interface LoadedCapture {
   camera_preset?: string;
   stored_width?: number;
   stored_height?: number;
+  simulated?: boolean | null;
 }
 
 /** Full-size photo preview — metadata + download original.
@@ -206,6 +215,9 @@ function PhotoModal({
         : '—',
     ],
     ['capture id', capture.capture_id],
+    ...(capture.simulated
+      ? ([['SIMULATED', 'rendered from a CAD model — not a photograph']] as const)
+      : []),
   ];
 
   return (
@@ -219,7 +231,9 @@ function PhotoModal({
           />
         </div>
         <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto p-4">
-          <DialogTitle>Capture</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            Capture {capture.simulated && <SimBadge />}
+          </DialogTitle>
           <div className="flex flex-col gap-1.5">
             {meta.map(([k, v]) => (
               <div key={k} className="flex gap-2 text-[13px]">
@@ -298,6 +312,13 @@ function ScansSection({ commands }: { commands: Commands }) {
   const [priorsResult, setPriorsResult] = useState<Record<string, string>>({});
 
   const shown = useMemo(() => [...scans].sort(scanCmp(sort)), [scans, sort]);
+  const loadedSummary = scans.find((s) => s.scan_id === loadedId);
+
+  // A finished simulated scan opens itself, like a scan you just clicked.
+  const onSimulated = useCallback(
+    (scanId: string) => commands.raw('set_active_session', { scan_id: scanId }),
+    [commands],
+  );
 
   const onDelete = (id: string) => {
     if (!window.confirm(`Delete scan ${id}? The manifest is removed (photos kept).`)) {
@@ -326,6 +347,7 @@ function ScansSection({ commands }: { commands: Commands }) {
   return (
     <>
       <div className={LIB_BAR}>
+        <SimulateCard onDone={onSimulated} />
         <div className={cls.card}>
           <div className="mb-2 flex items-center gap-2">
             <span className={`${LABEL} flex-1`}>Scans · {scans.length}</span>
@@ -340,7 +362,8 @@ function ScansSection({ commands }: { commands: Commands }) {
                   <EntityRow
                     id={s.scan_id}
                     selected={s.scan_id === loadedId}
-                    suspicious={s.captures_count === 0}
+                    suspicious={s.captures_count === 0 && !s.simulated}
+                    simulated={!!s.simulated}
                     onSelect={() =>
                       // Toggle: click a loaded scan again to UNLOAD it (clears
                       // the yellow review frustums from the 3D scene).
@@ -351,6 +374,12 @@ function ScansSection({ commands }: { commands: Commands }) {
                     onDelete={() => onDelete(s.scan_id)}
                     sub={
                       `${formatTime(s.created)} · ${s.captures_count} shots` +
+                      (s.simulated
+                        ? ` · from ${s.simulation_source ?? 'CAD'}` +
+                          (s.simulation_status && s.simulation_status !== 'done'
+                            ? ` · ${s.simulation_status}`
+                            : '')
+                        : '') +
                       (s.archived ? ' · archived' : '')
                     }
                   />
@@ -407,6 +436,9 @@ function ScansSection({ commands }: { commands: Commands }) {
               </div>
             )}
           </div>
+          {loadedId && loadedSummary?.simulated && (
+            <SimulatedBanner scanId={loadedId} />
+          )}
           {!loadedId ? (
             <span className="text-[13px] text-inkmute">
               select a scan to load its captures
@@ -423,8 +455,9 @@ function ScansSection({ commands }: { commands: Commands }) {
                   <button
                     key={c.capture_id}
                     onClick={() => setModal(c)}
-                    className="overflow-hidden rounded-lg border border-cardline bg-field text-left transition-colors hover:border-accent"
+                    className="relative overflow-hidden rounded-lg border border-cardline bg-field text-left transition-colors hover:border-accent"
                   >
+                    {c.simulated && <SimBadge className="absolute left-1.5 top-1.5 bg-fuchsia-950/85" />}
                     {thumb ? (
                       <img
                         src={API_BASE + thumb}
@@ -462,7 +495,9 @@ function ScansSection({ commands }: { commands: Commands }) {
 export function LibraryView({ commands }: { commands: Commands }) {
   // Single Scans browser now — the machine-config JSON tab was removed.
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    // A row: the scan list on the left, the loaded scan's captures beside it.
+    // (As a column the list's h-full left the captures panel no height.)
+    <div className="flex min-h-0 min-w-0 flex-1 flex-row">
       <ScansSection commands={commands} />
     </div>
   );

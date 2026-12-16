@@ -141,6 +141,12 @@ def build_camera_intrinsics(manifest: Manifest) -> dict:
     Frame ``width``/``height`` come from the scan's stored photos (e.g.
     4080×3060), not the 1920×1080 IP-Webcam guess defaults.
     """
+    sim = manifest.simulation or {}
+    if isinstance(sim.get("intrinsics"), dict):
+        # A simulated scan was rendered through exactly these — not through
+        # the rig's calibrated camera, whatever orbiter_state.json says.
+        return dict(sim["intrinsics"])
+
     wh = _stored_image_size(manifest)
     if wh is None:
         width = int(_DEFAULT_INTRINSICS["width"])
@@ -337,6 +343,8 @@ def build_sfm_priors(scan_id: str) -> dict:
             "qw": qw, "qx": qx, "qy": qy, "qz": qz,
             "tx": tx, "ty": ty, "tz": tz,
         }
+        if cap.simulated:
+            entry["simulated"] = True
         if cap.rig_online is False:
             # Not an encoder pose (the rig was offline at the shot): flagged so
             # a consumer can drop it as a prior and let SfM solve it instead.
@@ -351,6 +359,12 @@ def build_sfm_priors(scan_id: str) -> dict:
     }
     if offline:
         payload["offline_poses"] = offline
+    if manifest.simulation is not None:
+        # Rendered from CAD (sim_scan): the poses are exact by construction
+        # and the photos are not photographs. Say so where COLMAP reads it.
+        payload["simulated"] = True
+        payload["simulation_warning"] = (
+            "SIMULATED SCAN - rendered from a CAD model, not a real capture")
     turntable = build_turntable_info()
     if turntable is not None:
         payload["turntable"] = turntable

@@ -466,16 +466,7 @@ def publish_scan_list() -> None:
     never appear in the Library even though they ARE on disk. Cheap — one
     ``list_scans`` call — at startup and after any scan-list mutation
     (save / new / delete / archive)."""
-    summaries = [
-        ScanSummary(
-            scan_id=m.scan_id,
-            created=m.created,
-            captures_count=len(m.captures),
-            archived=m.archived,
-            archived_at=m.archived_at,
-        ).model_dump(mode="json")
-        for m in storage.list_scans()
-    ]
+    summaries = [ScanSummary.of(m).model_dump(mode="json") for m in storage.list_scans()]
     model.update(scans=summaries)
 
 

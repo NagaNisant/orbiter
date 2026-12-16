@@ -200,16 +200,19 @@ function PickController({ onPick }: { onPick: (nodeId: string) => void }) {
 export function LibraryScene({
   nodes,
   target = [0, 0, 0],
+  cameraPosition = [280, -280, 220],
   onPick,
 }: {
   nodes: SceneNode[];
   target?: Vec3;
+  /** Initial camera position (mm). Read once, when the canvas mounts. */
+  cameraPosition?: Vec3;
   onPick?: (nodeId: string) => void;
 }) {
   return (
     <Canvas
       camera={{
-        position: [280, -280, 220],
+        position: cameraPosition,
         fov: 50,
         up: [0, 0, 1],
         near: 0.5,

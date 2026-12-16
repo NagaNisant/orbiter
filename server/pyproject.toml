@@ -24,6 +24,8 @@ dependencies = [
     "python-multipart>=0.0.9",
     "aiofiles>=23.2",
     "trimesh>=4.0",
+    # Marching cubes for the simulated scan's mesh (sim_recon).
+    "scikit-image>=0.22",
     "zeroconf>=0.130",
     # OpenCV with the aruco/ChArUco module (in main package since 4.7).
     # `-headless` variant skips Qt GUI deps — server runs headless anyway.

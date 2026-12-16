@@ -176,12 +176,16 @@ def compute_camera_pose_x(
 
 def _level_camera_quat(camera: Vec3, look_at: Vec3) -> Quat:
     """Quaternion for the manual model's level-camera assumption (world +Z up).
-    Replicates `THREE.Object3D.lookAt` for a non-camera object: the object's
-    +Z axis points toward the subject."""
+    Replicates `THREE.Object3D.lookAt` for a *camera*: the object's -Z axis
+    points toward the subject, the convention `Pose.camera_quat` documents and
+    every consumer reads it in — the calibrated path (`FRAME_CAMERA_OBJ`), the
+    camera body and frustums the scene draws, and the SfM-priors exporter.
+    (It used to aim +Z at the subject, the non-camera form, which turned every
+    uncalibrated capture's frustum and SfM prior 180° away from the platform.)"""
     cam = np.asarray(camera, dtype=float)
     tgt = np.asarray(look_at, dtype=float)
     up = np.array([0.0, 0.0, 1.0])
-    z = tgt - cam
+    z = cam - tgt                          # local +Z points away from the subject
     if float(z @ z) == 0.0:
         z = np.array([0.0, 0.0, 1.0])
     z = z / np.linalg.norm(z)
