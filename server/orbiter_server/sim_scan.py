@@ -101,8 +101,11 @@ MESH_GLB = "VIRTUAL_mesh.glb"
 REPORT = "VIRTUAL_report.json"
 #: The mesh so far, rewritten every few shots of a guided run.
 PROGRESS_GLB = "VIRTUAL_progress.glb"
-#: Seconds between progress meshes (each costs a marching-cubes pass).
-PROGRESS_EVERY_S = 6.0
+#: Seconds between progress meshes shown in a guided run.
+PROGRESS_EVERY_S = 2.0
+#: Seconds between re-meshing the fused volume (a marching-cubes pass); the
+#: progress meshes in between re-cut the last one.
+REMESH_EVERY_S = 6.0
 README = "README_VIRTUAL.txt"
 #: The same files in scans made before the rename.
 LEGACY_NAMES = {MESH_PLY: "SIMULATED_mesh.ply", MESH_GLB: "SIMULATED_mesh.glb",
@@ -273,6 +276,8 @@ class _Pacer:
         self.job = job
         self.total = total_s
         self.t0 = time.monotonic()
+        #: Called about every 0.25 s while waiting out a slot.
+        self.on_tick: Callable[[], None] | None = None
 
     def _check(self) -> None:
         if self.job.cancel_requested:
@@ -298,6 +303,8 @@ class _Pacer:
                 part = (now - begin) / max(due - begin, 1e-6)
                 self.job.progress = round(100.0 * (start + (frac - start)
                                                    * min(max(part, 0.0), 1.0)), 1)
+                if self.on_tick is not None:
+                    self.on_tick()
                 time.sleep(min(0.25, left))
         self.job.progress = round(100.0 * frac, 1)
         self._eta()
@@ -545,26 +552,50 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
     rings = _rings(path)
     w_board, w_scan = ((_W_BOARD, _W_SCAN) if opts.board else (0.0, 0.95))
 
-    preview = {"n": 0, "at": 0.0}
+    preview: dict[str, Any] = {"n": 0, "at": 0.0, "meshed_at": 0.0, "mesh": None,
+                               "dirty": False, "frac": -1.0}
+    z_lo, z_hi = float(bounds[0][2]), float(bounds[1][2])
+
+    def scan_fraction() -> float:
+        """How far through the scan shots the progress bar is (0..1)."""
+        if job.phase != "scan" or w_scan <= 0:
+            return 0.0
+        return min(max((job.progress / 100.0 - w_board) / w_scan, 0.0), 1.0)
 
     def update_preview(force: bool = False) -> None:
-        """Guided runs: write the mesh fused so far, so the model can be
-        watched growing shot by shot."""
-        if not opts.board:
+        """Guided runs: write the model as built so far.
+
+        The mesh is the volume fused from the shots processed so far, shown
+        up to a height that rises with the scan's progress, so the model
+        builds up layer by layer from the platform, a little at every update,
+        and is whole only when the last shot is in."""
+        if not opts.board or job.phase != "scan":
             return
         now = time.monotonic()
         if not force and now - preview["at"] < PROGRESS_EVERY_S:
             return
-        preview["at"] = now
+        frac = scan_fraction()
         try:
-            sim_recon.export_glb(volume.mesh(), sim_dir / PROGRESS_GLB)
+            if preview["mesh"] is None or (preview["dirty"] and
+                                           now - preview["meshed_at"] >= REMESH_EVERY_S):
+                preview["mesh"] = volume.mesh()
+                preview["meshed_at"], preview["dirty"] = now, False
+            if abs(frac - preview["frac"]) < 0.002 and not force:
+                return
+            cut = sim_recon.clip_below(preview["mesh"], z_lo + max(frac, 0.02) * (z_hi - z_lo))
+            if cut is None:
+                return
+            sim_recon.export_glb(cut, sim_dir / PROGRESS_GLB)
         except sim_recon.ReconError:
             return          # nothing of the model seen yet
         except Exception:  # noqa: BLE001 — a preview must never stop the scan
             log.warning("progress mesh failed", exc_info=True)
             return
+        preview["at"], preview["frac"] = now, frac
         preview["n"] += 1
         job.preview_mesh = f"/scans/{scan_id}/simulated/progress.glb?v={preview['n']}"
+
+    pacer.on_tick = update_preview
 
     def pose_of(point: ScanPathPoint):
         pose = camera_pose_at(point.az_deg, point.el_deg, geom)
@@ -648,9 +679,11 @@ def run_simulation(job: SimJob, upload: Path, opts: SimOptions,
         volume.integrate(depth, frame.depth_any, frame.rgb, R, t, k)
         job.done += 1
         job.latest_frame = f"/captures/{cap_id}/full"
-        # Only the scan shots build the model, so it grows ring by ring
-        # from the first shot of the scan proper.
-        update_preview(force=i == 0)
+        # Only the scan shots build the model; it rises from the platform
+        # with the progress (see update_preview).
+        preview["dirty"] = True
+        if i == 0:
+            update_preview(force=True)
         if job.done % 8 == 0 or job.done == job.total:
             manifest = manifest.model_copy(update={"captures": list(captures)})
             storage.write_manifest(manifest)

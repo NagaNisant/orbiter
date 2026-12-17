@@ -243,9 +243,16 @@ export function GuidedScan({
   // The model as fused so far (a new URL each time the server rewrites it),
   // then the final mesh.
   const modelUrl = job?.preview_mesh ? `${API_BASE}${job.preview_mesh}` : null;
+  // Keep the previous mesh drawn under the new one while that loads, so the
+  // model never blinks out between updates (each is a superset of the last).
+  const [shown, setShown] = useState<string[]>([]);
+  useEffect(() => {
+    if (!modelUrl) return;
+    setShown((prev) => (prev[prev.length - 1] === modelUrl ? prev : [...prev.slice(-1), modelUrl]));
+  }, [modelUrl]);
   const modelNodes = useMemo(
-    () => (modelUrl ? [{ ...meshNode(modelUrl), id: `sim-mesh-${modelUrl}` }] : []),
-    [modelUrl],
+    () => shown.map((u) => ({ ...meshNode(u), id: `sim-mesh-${u}` })),
+    [shown],
   );
 
   const board = job?.board;

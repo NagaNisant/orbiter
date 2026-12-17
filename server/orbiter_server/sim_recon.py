@@ -207,6 +207,22 @@ def degrade_depth(depth_object: np.ndarray, grazing: np.ndarray,
     return d
 
 
+def clip_below(mesh, z_max: float):
+    """The part of the mesh below height ``z_max`` (mm): faces whose lowest
+    corner is under it. None when nothing is."""
+    faces = np.asarray(mesh.faces)
+    if len(faces) == 0:
+        return None
+    zmin = np.asarray(mesh.vertices)[faces][:, :, 2].min(axis=1)
+    keep = zmin <= z_max
+    if not keep.any():
+        return None
+    out = mesh.copy()
+    out.update_faces(keep)
+    out.remove_unreferenced_vertices()
+    return out
+
+
 def export_mesh(mesh, ply_path, glb_path) -> None:
     """Write the mesh as PLY (mm, +Z up — the scan's world frame, as COLMAP's
     meshes come out) and as GLB (metres, +Y up — glTF's own convention, which

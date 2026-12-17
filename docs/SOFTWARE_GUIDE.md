@@ -159,8 +159,10 @@ the scanner while the motors and encoders are not working:
    processed. The live phone feed is on the left. If the phone's stream is
    down, **Use this computer's camera** shows a local camera instead;
    otherwise you see the newest render, labelled virtual. The model builds up
-   on the right as the scan shots are fused: every few seconds the server
-   writes the mesh so far (`virtual/VIRTUAL_progress.glb`).
+   on the right, layer by layer from the platform: every 2 s the server
+   writes the mesh fused from the shots so far, cut at a height that rises
+   with the scan's progress (`virtual/VIRTUAL_progress.glb`), so it is whole
+   only at 100 %.
 4. At 100 % **Execute** shows the generated mesh. **Stop** cancels the run
    (`POST /scans/simulate/jobs/{id}/cancel`); the scan stays, marked failed.
 
