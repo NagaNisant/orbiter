@@ -30,7 +30,7 @@ export interface CaptureView {
   camera_preset?: string;
   stored_width?: number;
   stored_height?: number;
-  /** Rendered by the simulated scan, not photographed. */
+  /** Rendered by a virtual scan, not photographed. */
   simulated?: boolean | null;
 }
 
@@ -91,7 +91,7 @@ export function CaptureModal({
     ],
     ['capture id', String(capture.capture_id ?? '—')],
     ...(capture.simulated
-      ? ([['SIMULATED', 'rendered from a CAD model — not a photograph']] as const)
+      ? ([['virtual', 'rendered, not a photograph']] as const)
       : []),
   ];
 

@@ -160,7 +160,7 @@ interface ScanSummary {
   created: string;
   captures_count: number;
   archived?: boolean;
-  /** Rendered from a CAD model by the simulated scan — never a real capture. */
+  /** A virtual scan (rendered from a model file) — never a real capture. */
   simulated?: boolean;
   simulation_status?: string | null;
   simulation_source?: string | null;
@@ -216,7 +216,7 @@ function PhotoModal({
     ],
     ['capture id', capture.capture_id],
     ...(capture.simulated
-      ? ([['SIMULATED', 'rendered from a CAD model — not a photograph']] as const)
+      ? ([['virtual', 'rendered, not a photograph']] as const)
       : []),
   ];
 
@@ -314,7 +314,7 @@ function ScansSection({ commands }: { commands: Commands }) {
   const shown = useMemo(() => [...scans].sort(scanCmp(sort)), [scans, sort]);
   const loadedSummary = scans.find((s) => s.scan_id === loadedId);
 
-  // A finished simulated scan opens itself, like a scan you just clicked.
+  // A finished virtual scan opens itself, like a scan you just clicked.
   const onSimulated = useCallback(
     (scanId: string) => commands.raw('set_active_session', { scan_id: scanId }),
     [commands],
@@ -374,11 +374,8 @@ function ScansSection({ commands }: { commands: Commands }) {
                     onDelete={() => onDelete(s.scan_id)}
                     sub={
                       `${formatTime(s.created)} · ${s.captures_count} shots` +
-                      (s.simulated
-                        ? ` · from ${s.simulation_source ?? 'CAD'}` +
-                          (s.simulation_status && s.simulation_status !== 'done'
-                            ? ` · ${s.simulation_status}`
-                            : '')
+                      (s.simulated && s.simulation_status && s.simulation_status !== 'done'
+                        ? ` · ${s.simulation_status}`
                         : '') +
                       (s.archived ? ' · archived' : '')
                     }
@@ -457,7 +454,6 @@ function ScansSection({ commands }: { commands: Commands }) {
                     onClick={() => setModal(c)}
                     className="relative overflow-hidden rounded-lg border border-cardline bg-field text-left transition-colors hover:border-accent"
                   >
-                    {c.simulated && <SimBadge className="absolute left-1.5 top-1.5 bg-fuchsia-950/85" />}
                     {thumb ? (
                       <img
                         src={API_BASE + thumb}

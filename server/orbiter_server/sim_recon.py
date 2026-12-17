@@ -28,6 +28,7 @@ would.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from dataclasses import dataclass
 
 import numpy as np
@@ -206,6 +207,22 @@ def degrade_depth(depth_object: np.ndarray, grazing: np.ndarray,
     return d
 
 
+def clip_below(mesh, z_max: float):
+    """The part of the mesh below height ``z_max`` (mm): faces whose lowest
+    corner is under it. None when nothing is."""
+    faces = np.asarray(mesh.faces)
+    if len(faces) == 0:
+        return None
+    zmin = np.asarray(mesh.vertices)[faces][:, :, 2].min(axis=1)
+    keep = zmin <= z_max
+    if not keep.any():
+        return None
+    out = mesh.copy()
+    out.update_faces(keep)
+    out.remove_unreferenced_vertices()
+    return out
+
+
 def export_mesh(mesh, ply_path, glb_path) -> None:
     """Write the mesh as PLY (mm, +Z up — the scan's world frame, as COLMAP's
     meshes come out) and as GLB (metres, +Y up — glTF's own convention, which
@@ -213,15 +230,24 @@ def export_mesh(mesh, ply_path, glb_path) -> None:
     import trimesh
 
     mesh.export(str(ply_path), file_type="ply")
+    export_glb(mesh, glb_path)
+
+
+def export_glb(mesh, glb_path) -> None:
+    """The GLB half of `export_mesh`. Written to a temporary name and moved
+    into place, so a viewer polling the file never reads half of it."""
+    import trimesh
+
     gl = mesh.copy()
     v = np.asarray(gl.vertices)
     gl.vertices = np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]) / 1000.0
     scene = trimesh.Scene()
-    scene.add_geometry(gl, node_name="SIMULATED_scan_mesh", geom_name="SIMULATED_scan_mesh")
-    scene.metadata["extras"] = {"orbiter": "SIMULATED scan mesh - not from a real capture"}
+    scene.add_geometry(gl, node_name="VIRTUAL_scan_mesh", geom_name="VIRTUAL_scan_mesh")
+    scene.metadata["extras"] = {"orbiter": "VIRTUAL scan mesh - rendered from a CAD model, not from a real capture"}
     glb = trimesh.exchange.gltf.export_glb(scene, include_normals=True)
-    with open(glb_path, "wb") as f:
-        f.write(_with_matte_material(glb))
+    tmp = Path(str(glb_path) + ".part")
+    tmp.write_bytes(_with_matte_material(glb))
+    tmp.replace(glb_path)
 
 
 def _with_matte_material(glb: bytes) -> bytes:
@@ -240,7 +266,7 @@ def _with_matte_material(glb: bytes) -> bytes:
     doc = json.loads(glb[20:20 + json_len])
     rest = glb[20 + json_len:]
     doc["materials"] = [{
-        "name": "SIMULATED_scan",
+        "name": "VIRTUAL_scan",
         "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1],
                                  "metallicFactor": 0.0, "roughnessFactor": 0.85},
         "doubleSided": True,

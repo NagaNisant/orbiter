@@ -182,7 +182,7 @@ def load_model(path: str | Path, *, units: str = "auto", fit_mm: float | None = 
                          f"({', '.join(MODEL_EXTENSIONS)})")
     verts, faces, colours = _read_file(path, ext)
     if len(faces) > MAX_FACES:
-        raise ModelError(f"the model has {len(faces):,} triangles; the simulated scan "
+        raise ModelError(f"the model has {len(faces):,} triangles; the virtual scan "
                          f"takes at most {MAX_FACES:,}. Decimate it first.")
     if not np.all(np.isfinite(verts)):
         raise ModelError("the model has vertices that are not finite numbers")
@@ -267,29 +267,81 @@ def _platform_mesh(top_z: float, segments: int = 96) -> tuple[np.ndarray, np.nda
 
 
 @dataclass
+class BoardTexture:
+    """A printed board lying flat in the scene (the ChArUco board the model
+    stands on), drawn from its own image instead of a per-vertex albedo.
+
+    ``image`` is the board image as OpenCV generates it: row 0 is the board's
+    far (+Y) edge and column 0 its −X edge, so the board looks the right way
+    round from above. ``x0``/``y1`` are the world position of that top-left
+    corner, ``px_per_mm`` the print resolution, ``z`` the board's top."""
+
+    image: np.ndarray          # (H, W) float32, 0..1
+    x0: float
+    y1: float
+    px_per_mm: float
+    z: float
+
+    @property
+    def size_mm(self) -> tuple[float, float]:
+        h, w = self.image.shape
+        return w / self.px_per_mm, h / self.px_per_mm
+
+    def mesh(self) -> tuple[np.ndarray, np.ndarray]:
+        sx, sy = self.size_mm
+        x1, y0 = self.x0 + sx, self.y1 - sy
+        verts = np.array([[self.x0, y0, self.z], [x1, y0, self.z],
+                          [x1, self.y1, self.z], [self.x0, self.y1, self.z]])
+        return verts, np.array([[0, 1, 2], [0, 2, 3]])
+
+    def sample(self, xy: np.ndarray) -> np.ndarray:
+        h, w = self.image.shape
+        col = np.clip(((xy[:, 0] - self.x0) * self.px_per_mm).astype(np.int64), 0, w - 1)
+        row = np.clip(((self.y1 - xy[:, 1]) * self.px_per_mm).astype(np.int64), 0, h - 1)
+        return self.image[row, col]
+
+
+def _flat_normals(corners: np.ndarray) -> np.ndarray:
+    n = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    return np.repeat(n[:, None, :], 3, axis=1).astype(np.float32)
+
+
+@dataclass
 class Scene:
-    """Triangle soup for the rasteriser: object faces first, platform after."""
+    """Triangle soup for the rasteriser: object faces first, then the platform,
+    then (optionally) the board."""
 
     corners: np.ndarray        # (m, 3, 3) world positions of each face's corners
     normals: np.ndarray        # (m, 3, 3)
     albedo: np.ndarray         # (m, 3, 3)
     n_object: int              # faces [0, n_object) belong to the model
+    board: BoardTexture | None = None
+    board_face0: int = -1      # faces [board_face0, m) are the board
 
     @classmethod
-    def build(cls, model: SimModel, platform_top_z: float) -> "Scene":
+    def build(cls, model: SimModel, platform_top_z: float,
+              board: BoardTexture | None = None) -> "Scene":
         pv, pf = _platform_mesh(platform_top_z)
         p_corners = pv[pf]
-        e1 = p_corners[:, 1] - p_corners[:, 0]
-        e2 = p_corners[:, 2] - p_corners[:, 0]
-        pn = np.cross(e1, e2)
-        pn /= np.maximum(np.linalg.norm(pn, axis=1, keepdims=True), 1e-12)
+        corners = [model.vertices[model.faces], p_corners]
+        normals = [model.corner_normals, _flat_normals(p_corners)]
+        albedo = [model.corner_albedo, np.tile(PLATFORM_ALBEDO, (len(pf), 3, 1))]
+        board_face0 = -1
+        if board is not None:
+            bv, bf = board.mesh()
+            b_corners = bv[bf]
+            board_face0 = sum(len(c) for c in corners)
+            corners.append(b_corners)
+            normals.append(_flat_normals(b_corners))
+            albedo.append(np.ones((len(bf), 3, 3), dtype=np.float32))
         return cls(
-            corners=np.concatenate([model.vertices[model.faces], p_corners]),
-            normals=np.concatenate([model.corner_normals,
-                                    np.repeat(pn[:, None, :], 3, axis=1).astype(np.float32)]),
-            albedo=np.concatenate([model.corner_albedo,
-                                   np.tile(PLATFORM_ALBEDO, (len(pf), 3, 1))]),
+            corners=np.concatenate(corners),
+            normals=np.concatenate(normals),
+            albedo=np.concatenate(albedo),
             n_object=len(model.faces),
+            board=board,
+            board_face0=board_face0,
         )
 
 
@@ -514,7 +566,14 @@ def render(scene: Scene, R_w2c: np.ndarray, t_w2c: np.ndarray, k: Intrinsics,
     half /= np.maximum(np.linalg.norm(half, axis=1, keepdims=True), 1e-12)
     spec = np.clip(np.sum(nrm * half, axis=1), 0.0, 1.0) ** 32
     shade = 0.18 + 0.62 * diffuse + 0.30 * fill
-    colour = alb * speckle(pos)[:, None] * shade[:, None] + 0.12 * spec[:, None]
+    texture = speckle(pos)
+    if scene.board is not None:
+        # Printed paper: the board's own image, no spray speckle (it would
+        # smear the markers), a little off pure black and white.
+        on_board = f >= scene.board_face0
+        texture[on_board] = 1.0
+        alb[on_board] = (0.06 + 0.86 * scene.board.sample(pos[on_board]))[:, None]
+    colour = alb * texture[:, None] * shade[:, None] + 0.12 * spec[:, None]
     img[hit] = colour.astype(np.float32)
 
     if rng is not None:   # sensor noise, so no two frames are bit-identical
@@ -531,7 +590,7 @@ def render(scene: Scene, R_w2c: np.ndarray, t_w2c: np.ndarray, k: Intrinsics,
 
 #: EXIF ImageDescription stamped into every simulated photo, so a frame that
 #: leaves its scan folder still says what it is.
-SIMULATED_EXIF_TEXT = "ORBITER SIMULATED SCAN - rendered from a CAD model, not a photograph"
+SIMULATED_EXIF_TEXT = "ORBITER VIRTUAL SCAN - rendered from a CAD model, not a photograph"
 
 
 def encode_jpeg(rgb: np.ndarray, quality: int = 92) -> bytes:
@@ -543,7 +602,7 @@ def encode_jpeg(rgb: np.ndarray, quality: int = 92) -> bytes:
     exif = Image.Exif()
     exif[0x010E] = SIMULATED_EXIF_TEXT       # ImageDescription
     exif[0x0131] = "orbiter-server sim_scan"  # Software
-    exif[0x010F] = "SIMULATED"                # Make
+    exif[0x010F] = "VIRTUAL"                # Make
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=quality, exif=exif.tobytes())
     return buf.getvalue()

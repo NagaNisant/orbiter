@@ -39,7 +39,7 @@ const STATUS_POLL_MS = 2000;
  * `full` is height-driven for the modal. `aspect` is the stream's own
  * width / height (4:3 on the capture node, often 16:9 on IP Webcam).
  */
-function StreamView({
+export function StreamView({
   turns,
   variant,
   aspect,
@@ -114,7 +114,7 @@ function StreamView({
 }
 
 /** `camera_stream.CameraStreamReader.status()`. */
-interface StreamStatus {
+export interface StreamStatus {
   connected: boolean;
   have_frame: boolean;
   seq: number;

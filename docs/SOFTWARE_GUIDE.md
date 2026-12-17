@@ -104,11 +104,11 @@ With it you can create a session, take shots, save, browse the Library, export
 SfM priors and download the zip, with no hardware at all. The images carry no
 geometry, so they are no use for reconstruction.
 
-### Simulated scan from a CAD model
+### Virtual scan from a model file
 
 For demos, and for working on the reconstruction side without motors,
-encoders or a phone: **Library → Simulated scan from CAD**. Pick an STL, OBJ,
-GLB/glTF, PLY or OFF file and press **Run simulated scan**. The server
+encoders or a phone: **Library → Virtual scan**. Pick an STL, OBJ,
+GLB/glTF, PLY or OFF file and press **Run virtual scan** (units, fit, up axis and aim are under **options**). The server
 (`sim_scan.py`, `POST /scans/simulate`):
 
 1. stands the model on the 120 mm platform, centred on the AZ axis (units:
@@ -126,16 +126,49 @@ GLB/glTF, PLY or OFF file and press **Run simulated scan**. The server
 4. writes `sfm_priors.json` and `photos/` as **Export SfM priors** would, so the
    session can also go through the real COLMAP chain;
 5. fuses the renderer's depth (with MVS-like noise and grazing samples
-   dropped) into a TSDF and meshes it: `scans/<id>/simulated/SIMULATED_mesh.glb`
+   dropped) into a TSDF and meshes it: `scans/<id>/virtual/VIRTUAL_mesh.glb`
    and `.ply`, shown in the Library with downloads.
 
-A 73-shot plan takes about a minute. **It is labelled simulated everywhere**:
-the manifest's `simulation` block and `simulated` tag, `simulated: true` on
-every capture and in `sfm_priors.json` (`sfm_priors_to_colmap.py` warns),
-EXIF ImageDescription on every JPEG, the `SIMULATED_*` file names and
-`README_SIMULATED.txt`, and a SIMULATED badge and banner in the UI. The poses
+A 73-shot plan takes about a minute. **It is labelled virtual everywhere it is saved**:
+the manifest's `simulation` block (`"virtual": true`) and `virtual` tag,
+`simulated: true` on every capture, `"virtual": true` in `sfm_priors.json`
+(`sfm_priors_to_colmap.py` warns), VIRTUAL SCAN in the EXIF of every JPEG,
+the `VIRTUAL_*` file names and `README_VIRTUAL.txt`, which says in full that
+it was rendered from a CAD model. The Library page itself stays plain: a
+small VIRTUAL badge on the scan row and on its mesh, no source file name.
+(Scans made before the rename keep their `simulated/SIMULATED_*` files and
+still load.) The poses
 are exact by construction and the mesh is not reconstructed from the photos,
 so it says nothing about the rig's accuracy.
+
+**Guided demo…** runs the same virtual scan as a walk-through, for showing
+the scanner while the motors and encoders are not working:
+
+1. Setup prompts, one at a time: lay the ChArUco board on the platform, put
+   the model on it, connect the phone (ticked off by itself when the stream is
+   live), place the camera to the right, tilt it until the board is in view,
+   switch the line laser on and tilt it across the model.
+2. The model stands on a rendered ChArUco board (the one configured for
+   calibration). The run starts with 12 views of it on the board; OpenCV
+   finds the board in each, solves the camera pose from it and measures the
+   model through that pose. The demo shows the measured size. Then the Motion planner's path is rendered as usual.
+3. The run is paced to about 4.5 minutes (`pace_s`, default 270). Each frame
+   gets a slot, and the prompt says where to move the rig for it ("rotate the
+   platform +20° to 40°", "tilt the camera arm up to 30°"). The percentage
+   only reaches a frame's mark once that frame has been rendered and
+   processed. The live phone feed is on the left. If the phone's stream is
+   down, **Use this computer's camera** shows a local camera instead;
+   otherwise you see the newest render, labelled virtual. The model builds up
+   on the right, layer by layer from the platform: every 2 s the server
+   writes the mesh fused from the shots so far, cut at a height that rises
+   with the scan's progress (`virtual/VIRTUAL_progress.glb`), so it is whole
+   only at 100 %.
+4. At 100 % **Execute** shows the generated mesh. **Stop** cancels the run
+   (`POST /scans/simulate/jobs/{id}/cancel`); the scan stays, marked failed.
+
+The guided run is still a virtual scan, labelled as above. Its board views
+are saved as `virtual/board/VIRTUAL_board_NN.jpg`, and the measurement is
+under `simulation.board` in the manifest.
 
 ## 4. Use the Native CV Workbench
 
